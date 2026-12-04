@@ -1,7 +1,6 @@
 package com.investedu.smartassistant.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.investedu.smartassistant.agent.InvestmentAgent;
 import com.investedu.smartassistant.agent.InvestmentAgentGraph;
 import com.investedu.smartassistant.agent.GraphState;
 import com.investedu.smartassistant.entity.ChatMessage;
@@ -19,17 +18,13 @@ import com.investedu.smartassistant.util.AuthContext;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.chat.ChatLanguageModel;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.client.RestTemplate;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 @RestController
@@ -41,9 +36,6 @@ public class ChatController {
 
     @Autowired
     private HybridRetriever hybridRetriever;
-
-    @Autowired
-    private InvestmentAgent investmentAgent;
 
     @Autowired
     private InvestmentAgentGraph investmentAgentGraph;
@@ -69,16 +61,6 @@ public class ChatController {
     @Autowired
     private AnswerSourceService answerSourceService;
 
-    @Value("${langchain4j.open-ai.chat-model.api-key}")
-    private String apiKey;
-
-    @Value("${langchain4j.open-ai.chat-model.stream-url}")
-    private String streamUrl;
-
-    @Value("${langchain4j.open-ai.chat-model.model-name}")
-    private String modelName;
-
-    private final RestTemplate restTemplate = new RestTemplate();
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private static final String SYSTEM_PROMPT =
@@ -96,18 +78,15 @@ public class ChatController {
         User user = authContext.requireUser();
 
         List<ChatSession> sessions = chatSessionService.listSessions(user.getId());
+        Map<String, String> previews = chatMessageService.lastMessagePreviews(user.getId());
         return sessions.stream().map(session -> {
             Map<String, Object> map = new HashMap<>();
             map.put("sessionId", session.getSessionId());
             map.put("title", session.getTitle());
             map.put("createdAt", session.getCreatedAt());
             map.put("updatedAt", session.getUpdatedAt());
-            // 获取最后一条消息
-            List<ChatMessage> messages = chatMessageService.listMessages(session.getSessionId());
-            if (!messages.isEmpty()) {
-                ChatMessage lastMsg = messages.get(messages.size() - 1);
-                map.put("lastMessage", lastMsg.getContent());
-            }
+            if (previews.containsKey(session.getSessionId()))
+                map.put("lastMessage", previews.get(session.getSessionId()));
             return map;
         }).collect(Collectors.toList());
     }
@@ -124,6 +103,9 @@ public class ChatController {
         }
 
         Long userId = authContext.requireUserId();
+        userMessage = userMessage.trim();
+        if (userMessage.length() > 5000) throw new IllegalArgumentException("问题不能超过 5000 个字符");
+        if (userMessage.length() < 2) return Map.of("reply", "请输入完整的问题。");
 
         // 创建或更新会话
         if (sessionId.isEmpty()) {
@@ -133,13 +115,8 @@ public class ChatController {
             chatSessionService.touchSession(userId, sessionId);
         }
 
-        // 保存用户消息
+        List<Map<String, String>> history = chatMessageService.modelHistory(sessionId);
         chatMessageService.saveMessage(sessionId, userId, "user", userMessage);
-
-        // 获取历史消息
-        List<Map<String, String>> history = chatMessageService.listMessages(sessionId).stream()
-                .map(msg -> Map.of("role", msg.getRole(), "content", msg.getContent()))
-                .collect(Collectors.toList());
 
         // 意图重写与回答生成
         String rewritten = queryRewriter.rewrite(userMessage);
@@ -152,7 +129,7 @@ public class ChatController {
             List<TextSegment> relevant = hybridRetriever.retrieve(rewritten, 4);
             String context = relevant.stream().map(TextSegment::text).collect(Collectors.joining("\n\n"));
             sources = answerSourceService.extract(relevant);
-            reply = responseValidator.generateWithValidation(buildFinancePrompt(context, userMessage, history, riskProfile), 2);
+            reply = responseValidator.generateWithValidation(buildFinancePrompt(context, userMessage, history, riskProfile), 2, relevant);
         }
 
         // 保存助手消息
@@ -166,134 +143,68 @@ public class ChatController {
      */
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter chatStream(@RequestBody Map<String, String> request) {
-        SseEmitter emitter = new SseEmitter(0L);
-        String sessionId = request.getOrDefault("sessionId", "");
+        Long userId = authContext.requireUserId();
+        SseEmitter emitter = new SseEmitter(180_000L);
+        AtomicBoolean closed = new AtomicBoolean();
+        emitter.onCompletion(() -> closed.set(true));
+        emitter.onTimeout(() -> closed.set(true));
+        emitter.onError(error -> closed.set(true));
+        String sessionId = request.get("sessionId");
+        sessionId = sessionId == null ? "" : sessionId.trim();
         String userMessage = request.get("message");
-        if (userMessage == null || userMessage.trim().isEmpty()) {
-            sendSingleSseEvent(emitter, "您好，请问有什么可以帮您的？");
+        if (userMessage == null || userMessage.trim().length() < 2) {
+            sendSingleSseEvent(emitter, "请输入完整的问题。");
             return emitter;
         }
-
-        // SSE 里不能直接抛异常，前端拿不到原因，只会看到连接断开
-        Long userId;
-        try {
-            userId = authContext.requireUserId();
-        } catch (RuntimeException e) {
-            emitter.completeWithError(e);
+        userMessage = userMessage.trim();
+        if (userMessage.length() > 5000) {
+            sendSingleSseEvent(emitter, "问题不能超过 5000 个字符。");
             return emitter;
         }
-
-        // 创建或更新会话
         if (sessionId.isEmpty()) {
-            ChatSession newSession = chatSessionService.createSession(userId, userMessage.substring(0, Math.min(20, userMessage.length())));
-            sessionId = newSession.getSessionId();
+            sessionId = chatSessionService.createSession(userId,
+                    userMessage.substring(0, Math.min(20, userMessage.length()))).getSessionId();
         } else {
             chatSessionService.touchSession(userId, sessionId);
         }
-
-        // 保存用户消息
+        List<Map<String, String>> history = chatMessageService.modelHistory(sessionId);
         chatMessageService.saveMessage(sessionId, userId, "user", userMessage);
-
-        // 获取历史消息
-        List<Map<String, String>> history = chatMessageService.listMessages(sessionId).stream()
-                .map(msg -> Map.of("role", msg.getRole(), "content", msg.getContent()))
-                .collect(Collectors.toList());
-
-        // 为 lambda 创建 final 副本
         final String finalSessionId = sessionId;
-        final Long finalUserId = userId;
         final String finalUserMessage = userMessage;
-        final List<Map<String, String>> finalHistory = history;
-        final String finalRiskProfile = riskProfilePrompt(userId);
-
+        final String riskProfile = riskProfilePrompt(userId);
         CompletableFuture.runAsync(() -> {
             try {
                 String rewritten = queryRewriter.rewrite(finalUserMessage);
-
-                // 闲聊：直接生成并一次性发送
+                if (closed.get()) return;
+                String reply;
+                List<Map<String, Object>> sources = List.of();
                 if (QueryRewriter.isChat(rewritten)) {
-                    String reply = chatWithHistory(finalHistory, finalUserMessage, finalRiskProfile);
-                    chatMessageService.saveMessage(finalSessionId, finalUserId, "assistant", reply);
-                    sendSingleSseEvent(emitter, reply);
-                    return;
+                    reply = chatWithHistory(history, finalUserMessage, riskProfile);
+                } else {
+                    List<TextSegment> relevant = hybridRetriever.retrieve(rewritten, 4);
+                    String context = relevant.stream().map(TextSegment::text).collect(Collectors.joining("\n\n"));
+                    sources = answerSourceService.extract(relevant);
+                    // 先校验整段回答，再发送；被拒绝的模型输出不进入页面和历史记录。
+                    reply = responseValidator.generateWithValidation(
+                            buildFinancePrompt(context, finalUserMessage, history, riskProfile), 2, relevant);
                 }
-
-                // 金融问题：检索知识库，构建流式 API 的 messages
-                List<TextSegment> relevant = hybridRetriever.retrieve(rewritten, 4);
-                String context = relevant.stream().map(TextSegment::text).collect(Collectors.joining("\n\n"));
-
-                // 来源先推出去：正文可能要生成十几秒，等结束再发用户面对的是一段没有出处的文字
-                List<Map<String, Object>> sources = answerSourceService.extract(relevant);
-                String sourcesJson = toJson(sources);
-                if (!sources.isEmpty()) {
-                    emitter.send(SseEmitter.event().name("sources").data(sourcesJson));
-                }
-                List<Map<String, Object>> messages = new ArrayList<>();
-                messages.add(Map.of("role", "system", "content", SYSTEM_PROMPT + finalRiskProfile));
-                for (Map<String, String> msg : finalHistory) {
-                    messages.add(Map.of("role", msg.get("role"), "content", msg.get("content")));
-                }
-                String userPrompt = String.format(
-                        "根据以下金融法规知识，回答用户问题。回答中必须包含“风险提示”和“法规来源”。\n\n知识库：\n%s\n\n用户：%s",
-                        context.isEmpty() ? "无相关知识" : context,
-                        finalUserMessage);
-                messages.add(Map.of("role", "user", "content", userPrompt));
-
-                // 调用百炼流式 API
-                HttpHeaders headers = new HttpHeaders();
-                headers.setContentType(MediaType.APPLICATION_JSON);
-                headers.set("Authorization", "Bearer " + apiKey);
-
-                Map<String, Object> requestBody = new HashMap<>();
-                requestBody.put("model", modelName);
-                requestBody.put("stream", true);
-                requestBody.put("messages", messages);
-
-                restTemplate.execute(streamUrl, HttpMethod.POST, req -> {
-                    req.getHeaders().setContentType(MediaType.APPLICATION_JSON);
-                    req.getHeaders().set("Authorization", "Bearer " + apiKey);
-                    req.getBody().write(objectMapper.writeValueAsString(requestBody).getBytes(StandardCharsets.UTF_8));
-                }, resp -> {
-                    StringBuilder fullReply = new StringBuilder();
-                    try (BufferedReader reader = new BufferedReader(
-                            new InputStreamReader(resp.getBody(), StandardCharsets.UTF_8))) {
-                        String line;
-                        while ((line = reader.readLine()) != null) {
-                            if (line.startsWith("data: ")) {
-                                String data = line.substring(6).trim();
-                                if ("[DONE]".equals(data)) break;
-                                try {
-                                    Map<String, Object> chunk = objectMapper.readValue(data, Map.class);
-                                    List<Map<String, Object>> choices = (List<Map<String, Object>>) chunk.get("choices");
-                                    if (choices != null && !choices.isEmpty()) {
-                                        Map<String, Object> delta = (Map<String, Object>) choices.get(0).get("delta");
-                                        if (delta != null && delta.containsKey("content")) {
-                                            String content = (String) delta.get("content");
-                                            if (content != null && !content.isEmpty()) {
-                                                fullReply.append(content);
-                                                emitter.send(SseEmitter.event().data(content));
-                                            }
-                                        }
-                                    }
-                                } catch (Exception e) {
-                                    // 忽略解析错误
-                                }
-                            }
-                        }
-                    } catch (Exception e) {
-                        emitter.completeWithError(e);
-                        return null;
-                    }
-                    // 保存助手消息
-                    chatMessageService.saveMessage(finalSessionId, finalUserId, "assistant", fullReply.toString(), sourcesJson);
+                if (closed.get()) return;
+                chatMessageService.saveMessage(finalSessionId, userId, "assistant", reply, toJson(sources));
+                if (!sources.isEmpty()) emitter.send(SseEmitter.event().name("sources").data(sources));
+                emitter.send(SseEmitter.event().data(Map.of("content", reply)));
+                emitter.send(SseEmitter.event().name("done").data(Map.of("sessionId", finalSessionId)));
+                emitter.complete();
+            } catch (Exception error) {
+                if (closed.get()) return;
+                try {
+                    emitter.send(SseEmitter.event().name("error")
+                            .data(Map.of("message", "回复生成失败，请稍后重试")));
                     emitter.complete();
-                    return null;
-                });
-            } catch (Exception e) {
-                emitter.completeWithError(e);
+                } catch (Exception sendError) {
+                    emitter.completeWithError(sendError);
+                }
             }
         });
-
         return emitter;
     }
 
@@ -302,12 +213,18 @@ public class ChatController {
      */
     @PostMapping("/agent/guidance")
     public Map<String, String> agentGuidance(@RequestBody Map<String, String> request) {
+        Long userId = authContext.requireUserId();
         String userInput = request.get("message");
         if (userInput == null || userInput.trim().length() < 2) {
             return Map.of("guidance", "请输入完整的问题，例如“我想了解融资融券交易规则”。");
         }
-        String report = investmentAgent.run(userInput);
-        return Map.of("guidance", report);
+        userInput = userInput.trim();
+        if (userInput.length() > 5000) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "问题不能超过 5000 个字符");
+        }
+        GraphState result = investmentAgentGraph.invoke(userId, request.get("sessionId"), userInput, Map.of());
+        return Map.of("guidance", result.getFinalAnswer());
     }
 
     /**
@@ -315,17 +232,17 @@ public class ChatController {
      */
     @PostMapping("/agent/graph")
     public Map<String, Object> agentGraph(@RequestBody Map<String, Object> request) {
-        String userInput = (String) request.get("message");
-        if (userInput == null || userInput.trim().length() < 2) {
+        String userInput = request.get("message") instanceof String message ? message : null;
+        if (userInput == null || userInput.trim().length() < 2 || userInput.length() > 5000) {
             return Map.of("reply", "请输入完整的问题。");
         }
+        userInput = userInput.trim();
 
         Long userId = authContext.requireUserId();
         String sessionId = (String) request.getOrDefault("sessionId", "");
 
         Map<String, Object> extraContext = new HashMap<>();
         if (request.containsKey("holdings")) extraContext.put("holdings", request.get("holdings"));
-        if (request.containsKey("amount")) extraContext.put("amount", request.get("amount"));
 
         GraphState result = investmentAgentGraph.invoke(userId, sessionId, userInput, extraContext);
 
@@ -333,14 +250,7 @@ public class ChatController {
         response.put("reply", result.getFinalAnswer());
         response.put("intent", result.getIntent());
         if (result.getRiskAssessment() != null) {
-            response.put("riskLevel", result.getRiskAssessment().getLevelCode());
-        }
-        if (result.getSimulation() != null) {
-            response.put("simulation", Map.of(
-                    "suitable", result.getSimulation().isSuitable(),
-                    "riskScore", result.getSimulation().getRiskScore(),
-                    "expectedReturn", result.getSimulation().getExpectedReturn()
-            ));
+            response.put("riskLevel", result.getRiskLevelCode());
         }
         if (result.getSources() != null && !result.getSources().isEmpty()) {
             response.put("sources", result.getSources());
@@ -355,7 +265,7 @@ public class ChatController {
 
     /** 来源序列化失败不该影响回答，退化成没有来源即可 */
     private String toJson(List<Map<String, Object>> sources) {
-        if (sources == null || sources.isEmpty()) return null;
+        if (sources == null || sources.isEmpty()) return "[]";
         try {
             return objectMapper.writeValueAsString(sources);
         } catch (Exception e) {
@@ -365,7 +275,8 @@ public class ChatController {
 
     private void sendSingleSseEvent(SseEmitter emitter, String message) {
         try {
-            emitter.send(SseEmitter.event().data(message));
+            emitter.send(SseEmitter.event().data(Map.of("content", message)));
+            emitter.send(SseEmitter.event().name("done").data(Map.of("success", true)));
             emitter.complete();
         } catch (Exception e) {
             emitter.completeWithError(e);
@@ -396,20 +307,19 @@ public class ChatController {
     }
 
     /**
-     * 把用户最近一次风险测评结果拼进系统提示，让建议贴合其风险承受能力。
-     * 没测过就返回空串，不影响原有回答。
+     * 只使用当前有效的测评；无有效结果时禁止推断用户的风险等级。
      */
     private String riskProfilePrompt(Long userId) {
         try {
-            RiskAssessment latest = riskAssessmentService.getLatest(userId);
-            if (latest == null || latest.getLevel() == null) return "";
+            RiskAssessment latest = riskAssessmentService.getLatestValid(userId);
+            if (latest == null) return "\n\n【用户风险画像】无有效风险测评，请提醒用户完成或更新测评；不要推断其风险等级或据此匹配产品。";
             RiskAssessmentService.LevelInfo info = riskAssessmentService.levelByName(latest.getLevel());
             return "\n\n【用户风险画像】该用户最近一次风险测评结果为「" + info.name + "」（" + info.code
                     + "，可承受产品风险等级不高于 R" + info.index + "）。" + info.summary
                     + "\n给出投资相关建议时必须贴合这一等级，不要推荐超出其承受能力的品种；"
                     + "若用户主动询问更高风险的业务，先说明其超出测评等级再作解释。";
         } catch (Exception e) {
-            return "";
+            return "\n\n【用户风险画像】暂时无法读取有效测评，不得推断用户的风险等级或据此匹配产品。";
         }
     }
 }

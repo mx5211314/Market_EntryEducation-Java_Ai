@@ -57,10 +57,14 @@ public class VectorStoreService {
      * 嵌入或向量库不可用时抛异常，由调用方决定是否要因此中断业务。
      */
     public void ingestFor(String refType, String refId, List<TextSegment> segments) {
-        removeFor(refType, refId);
-        if (segments == null || segments.isEmpty()) return;
+        if (segments == null || segments.isEmpty()) {
+            removeFor(refType, refId);
+            return;
+        }
 
+        // 嵌入失败时保留旧索引，避免模型暂时不可用就丢失原来的可检索内容。
         List<Embedding> embeddings = embeddingModel.embedAll(segments).content();
+        removeFor(refType, refId);
         record(refType, refId, MILVUS, milvusStore.addAll(embeddings, segments), segments.size());
         record(refType, refId, ES, esStore.addAll(embeddings, segments), segments.size());
     }
@@ -69,19 +73,24 @@ public class VectorStoreService {
     public void removeFor(String refType, String refId) {
         List<KbVectorRef> refs = refMapper.selectList(new QueryWrapper<KbVectorRef>()
                 .eq("ref_type", refType).eq("ref_id", refId));
+        RuntimeException failure = null;
         for (KbVectorRef ref : refs) {
-            List<String> ids = parseIds(ref.getVectorIds());
-            if (!ids.isEmpty()) {
-                try {
+            try {
+                List<String> ids = parseIds(ref.getVectorIds());
+                if (!ids.isEmpty()) {
                     if (MILVUS.equals(ref.getStore())) milvusStore.removeAll(ids);
-                    else esStore.removeAll(ids);
-                } catch (Exception e) {
-                    // 台账照删：留着只会让下次删除重复尝试同一批已失效的 id
-                    log.warn("删除向量失败 {}:{} store={} -> {}", refType, refId, ref.getStore(), e.getMessage());
+                    else if (ES.equals(ref.getStore())) esStore.removeAll(ids);
+                    else throw new IllegalArgumentException("未知向量库：" + ref.getStore());
                 }
+                refMapper.deleteById(ref.getId());
+            } catch (RuntimeException e) {
+                // 删除失败保留台账，后续重建才能重试这些向量。
+                log.warn("删除向量失败 {}:{} store={} -> {}", refType, refId, ref.getStore(), e.getMessage());
+                if (failure == null) failure = new IllegalStateException("向量清理未完成，请重试");
+                failure.addSuppressed(e);
             }
-            refMapper.deleteById(ref.getId());
         }
+        if (failure != null) throw failure;
     }
 
     private void record(String refType, String refId, String store, List<String> ids, int count) {
@@ -100,11 +109,13 @@ public class VectorStoreService {
     }
 
     private List<String> parseIds(String json) {
-        if (json == null || json.isBlank()) return List.of();
+        if (json == null || json.isBlank()) throw new IllegalStateException("向量台账缺少标识");
         try {
-            return objectMapper.readValue(json, new TypeReference<List<String>>() {});
+            List<String> ids = objectMapper.readValue(json, new TypeReference<List<String>>() {});
+            if (ids == null) throw new IllegalStateException("向量台账标识为空");
+            return ids;
         } catch (Exception e) {
-            return new ArrayList<>();
+            throw new IllegalStateException("向量台账格式无效", e);
         }
     }
 }

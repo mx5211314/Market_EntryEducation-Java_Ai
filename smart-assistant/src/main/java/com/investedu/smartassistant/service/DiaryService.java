@@ -1,6 +1,7 @@
 package com.investedu.smartassistant.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.investedu.smartassistant.entity.Diary;
@@ -52,6 +53,90 @@ public class DiaryService {
 
     public void create(Diary diary) {
         diaryMapper.insert(diary);
+    }
+
+    /** 表单与审核结果一起保存，避免重新套用空表单清掉内容。 */
+    public void save(Diary diary) {
+        diaryMapper.updateById(diary);
+    }
+
+    /** 按请求字段显式更新，允许把字段清空为 null。 */
+    public void savePartial(Diary diary, Long userId, Map<String, Object> body) {
+        UpdateWrapper<Diary> update = new UpdateWrapper<Diary>()
+                .eq("id", diary.getId())
+                .eq("user_id", userId)
+                .set("updated_at", diary.getUpdatedAt())
+                .set("audit_status", diary.getAuditStatus())
+                .set("audit_reason", diary.getAuditReason())
+                .set("audit_at", diary.getAuditAt())
+                .set("audit_by", diary.getAuditBy());
+        setIfPresent(update, body, "title", "title", diary.getTitle());
+        setIfPresent(update, body, "content", "content", diary.getContent());
+        setIfPresent(update, body, "recordType", "record_type", diary.getRecordType());
+        setIfPresent(update, body, "symbol", "symbol", diary.getSymbol());
+        setIfPresent(update, body, "direction", "direction", diary.getDirection());
+        setIfPresent(update, body, "positionRatio", "position_ratio", diary.getPositionRatio());
+        setIfPresent(update, body, "reasonTags", "reason_tags", diary.getReasonTags());
+        setIfPresent(update, body, "expectHoldDays", "expect_hold_days", diary.getExpectHoldDays());
+        setIfPresent(update, body, "sellPlan", "sell_plan", diary.getSellPlan());
+        setIfPresent(update, body, "mood", "mood", diary.getMood());
+        setIfPresent(update, body, "moodScore", "mood_score", diary.getMoodScore());
+        if (body.containsKey("direction")) update.set("trade_action", diary.getTradeAction());
+        if (body.containsKey("content") || body.containsKey("moodScore")) {
+            update.set("sentiment", diary.getSentiment());
+        }
+        if (body.containsKey("recordType") || body.containsKey("sellPlan")
+                || body.containsKey("expectHoldDays")) {
+            update.set("review_due_at", diary.getReviewDueAt());
+        }
+        update.set("discipline_score", diary.getDisciplineScore())
+                .set("bias_tags", diary.getBiasTags());
+        diaryMapper.update(null, update);
+    }
+
+    private void setIfPresent(UpdateWrapper<Diary> update, Map<String, Object> body,
+                              String key, String column, Object value) {
+        if (body.containsKey(key)) update.set(column, value);
+    }
+
+    /** 缺失字段保持原值；仅 body 中明确出现的字段参与更新。 */
+    public void applyPartialForm(Diary diary, Map<String, Object> body) {
+        if (body.containsKey("title")) diary.setTitle(str(body, "title"));
+        if (body.containsKey("content")) diary.setContent(str(body, "content"));
+        if (body.containsKey("recordType")) {
+            diary.setRecordType("full".equals(str(body, "recordType")) ? "full" : "quick");
+        }
+        if (body.containsKey("symbol")) diary.setSymbol(str(body, "symbol"));
+        if (body.containsKey("direction")) diary.setDirection(str(body, "direction"));
+        if (body.containsKey("positionRatio")) diary.setPositionRatio(integer(body, "positionRatio"));
+        if (body.containsKey("reasonTags")) diary.setReasonTags(joinTags(body.get("reasonTags")));
+        if (body.containsKey("expectHoldDays")) diary.setExpectHoldDays(integer(body, "expectHoldDays"));
+        if (body.containsKey("sellPlan")) diary.setSellPlan(str(body, "sellPlan"));
+        if (body.containsKey("mood")) diary.setMood(str(body, "mood"));
+        if (body.containsKey("moodScore")) diary.setMoodScore(integer(body, "moodScore"));
+
+        if (body.containsKey("direction")) {
+            diary.setTradeAction(notBlank(diary.getDirection()) ? diary.getDirection() : "持仓观察");
+        }
+        if (body.containsKey("content") || body.containsKey("moodScore")) {
+            diary.setSentiment(sentimentOf(diary));
+        }
+        if (diary.getCreatedAt() == null) diary.setCreatedAt(LocalDateTime.now());
+        diary.setUpdatedAt(LocalDateTime.now());
+
+        if (body.containsKey("recordType") || body.containsKey("sellPlan")
+                || body.containsKey("expectHoldDays")) {
+            if (diary.getReviewedAt() == null && "full".equals(diary.getRecordType())
+                    && notBlank(diary.getSellPlan())) {
+                int days = diary.getExpectHoldDays() == null || diary.getExpectHoldDays() <= 0
+                        ? DEFAULT_HOLD_DAYS : diary.getExpectHoldDays();
+                diary.setReviewDueAt(diary.getCreatedAt().plusDays(days));
+            } else if (diary.getReviewedAt() == null) {
+                diary.setReviewDueAt(null);
+            }
+        }
+        diary.setDisciplineScore(scoreOf(disciplineItems(diary)));
+        diary.setBiasTags(detectBias(diary));
     }
 
     public Diary update(Long id, Long userId, Map<String, Object> body) {
@@ -111,7 +196,16 @@ public class DiaryService {
         diary.setUpdatedAt(LocalDateTime.now());
         diary.setDisciplineScore(scoreOf(disciplineItems(diary)));
         diary.setBiasTags(detectBias(diary));
-        diaryMapper.updateById(diary);
+        diaryMapper.update(null, new UpdateWrapper<Diary>().eq("id", id).eq("user_id", userId)
+                .set("review_triggered", diary.getReviewTriggered()).set("review_executed", diary.getReviewExecuted())
+                .set("result_tag", resultTag).set("review_note", note).set("reviewed_at", diary.getReviewedAt())
+                .set("updated_at", diary.getUpdatedAt()).set("discipline_score", diary.getDisciplineScore())
+                .set("bias_tags", diary.getBiasTags()).set("audit_status", 0)
+                .set("audit_reason", "回顾内容已更新，待重新审核").set("audit_at", null).set("audit_by", null));
+        diary.setAuditStatus(0);
+        diary.setAuditReason("回顾内容已更新，待重新审核");
+        diary.setAuditAt(null);
+        diary.setAuditBy(null);
         return diary;
     }
 
@@ -141,9 +235,14 @@ public class DiaryService {
         } catch (Exception e) {
             throw new RuntimeException("AI 复盘服务暂时不可用，请稍后再试");
         }
-        d.setAiReview(output);
-        d.setUpdatedAt(LocalDateTime.now());
-        diaryMapper.updateById(d);
+        if (output.isBlank()) throw new RuntimeException("AI 未返回复盘内容，请稍后再试");
+        // 模型等待期间用户仍可保存日记；这里只写复盘字段，避免旧快照覆盖新内容。
+        int updated = diaryMapper.update(null, new UpdateWrapper<Diary>()
+                .eq("id", id).eq("user_id", userId)
+                .set("ai_review", output).set("updated_at", LocalDateTime.now())
+                .set("audit_status", 0).set("audit_reason", "AI 复盘已更新，待重新审核")
+                .set("audit_at", null).set("audit_by", null));
+        if (updated != 1) throw new RuntimeException("日记已删除或不可访问，未保存 AI 复盘");
         return output;
     }
 
@@ -404,8 +503,8 @@ public class DiaryService {
 
     private String levelCodeOf(Long userId) {
         try {
-            RiskAssessment latest = assessmentService.getLatest(userId);
-            if (latest == null) return "未测评";
+            RiskAssessment latest = assessmentService.getLatestValid(userId);
+            if (latest == null) return "无有效测评";
             return String.valueOf(assessmentService.describeRecord(latest).get("levelCode"));
         } catch (Exception e) {
             return "未测评";

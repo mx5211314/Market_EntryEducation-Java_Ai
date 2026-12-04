@@ -1,10 +1,10 @@
 # 入市教育智慧助手
 
-> 基于 **Spring Boot + LangChain4j + LangGraph4j + vLLM(Qwen2.5) + Milvus + Elasticsearch + MCP** 的金融法规智能伴学系统
+> 基于 **Spring Boot + LangChain4j + Vue 3 + MySQL + Milvus + Elasticsearch** 的金融入市教育项目
 
 ## 项目简介
 
-面向证券入市投资者的 AI 智能助手，解决 **金融法规零容忍幻觉**、**用户口语化提问与标准化法规匹配度低** 两大核心难点。提供风险测评、法规检索、模拟交易、合规伴学全流程服务。
+面向证券入市学习者的学习辅助项目，提供风险测评、金融法规检索问答、文章学习、投资日记和基础 Agent 问答。问答检查引用是否匹配检索来源，但不代表对法规事实或整段回答作了独立验证，也不能替代正式法律意见。模拟组合页面暂不可用，内容审核由管理员人工处理。
 
 ---
 
@@ -12,12 +12,12 @@
 
 | 模块 | 说明 |
 |------|------|
-| **风险测评** | 标准 C1–C5 风险等级测评，结果自动适配产品推荐 |
-| **法规智能问答** | 混合检索 + 重排，命中准确率 94%+，强制引用法条来源 |
-| **模拟交易** | 虚拟组合配置、适当性校验、收益区间推演、集中度/分散度诊断 |
-| **合规护栏** | 输出必须包含 `风险提示`、`法规来源` 字段，校验失败自动重试，违规率 < 0.5% |
-| **MCP 资源挂载** | 券商持仓、风险画像、行情零侵入式接入 AI 上下文 |
-| **全链路监控** | LangSmith + Prometheus，推理耗时/Token 成本 10 秒级定位 |
+| **风险测评** | 按当前题库评分并记录测评有效期 |
+| **法规学习与问答** | Milvus 向量检索与 Elasticsearch BM25 关键词检索，embedding 粗排；可选外部精排。来源检查不等于事实核验 |
+| **投资日记** | 记录投资决策与复盘；编辑后重新进入待审核 |
+| **人工内容审核** | 管理员可审核日记和问答，保留操作原因及历史快照；未接通自动审核 |
+| **聊天历史** | 支持游标分页，并限制发送到模型的历史上下文 |
+| **运行观测** | Prometheus 等功能须按实际部署配置启用 |
 
 ---
 
@@ -31,30 +31,28 @@
                            │ REST / SSE
 ┌──────────────────────────▼──────────────────────────────────┐
 │                   后端                                       │
-│  Spring Boot 3 + MyBatis-Plus + MySQL + Redis                │
+│  Spring Boot 3 + MyBatis-Plus + MySQL                        │
 ├──────────────────────────────────────────────────────────────┤
-│  Agent 编排层：自研 StateGraphEngine（兼容 LangGraph 语义）  │
-│  ├─ 意图分类 → 查询重写 → 风测/检索/模拟 → 合规生成 → 校验重试 │
+│  Agent 编排层：按请求路由至测评、检索问答或不可用模拟功能   │
 ├──────────────────────────────────────────────────────────────┤
 │  检索层：HybridRetriever                                    │
-│  ├─ Milvus 向量检索 + ES BM25 + HyDE 重写 + Cross-Encoder 重排 │
+│  ├─ Milvus 向量检索 + Elasticsearch 关键词检索 + embedding 粗排 │
 ├──────────────────────────────────────────────────────────────┤
-│  合规层：ComplianceResponseValidator (JSON Schema + 重试)   │
+│  合规层：基于检索片段检查来源字段与引用                     │
 ├──────────────────────────────────────────────────────────────┤
-│  MCP 层：标准资源提供器，持仓/风险/行情统一挂载              │
 └──────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 核心亮点（对应简历 6 点贡献）
+## 当前已实现能力
 
-1. **PDF 语义分割** — 重叠窗口 + 标题回溯 + 跨页条款合并，解决万页法规上下文断裂
-2. **混合检索体系** — Milvus + ES + HyDE + BGE-Reranker，准确率 72% → 94%
-3. **多状态 Agent** — 风测→规则→模拟→合规全流程自动化，自研 StateGraphEngine
-4. **MCP 零侵入互通** — 券商核心系统数据标准化挂载，无需改造柜台系统
-5. **合规校验过滤器** — JSON 三字段强制校验 + 自动重试，违规回复 < 0.5%
-6. **实时可观测** — LangSmith + Prometheus，迭代周期 3 天 → 半天
+1. **法规检索问答**：结合 Milvus 向量检索和 Elasticsearch BM25 关键词检索，执行 HyDE 查询扩展和 embedding 粗排，并在满足条件时检查来源引用。检索或格式检查均不保证回答事实正确。
+2. **聊天历史分页**：按消息游标读取，并限制模型历史条数和字符数。
+3. **数据库迁移脚本**：提供新库初始化、旧库升级和独立 MySQL 验证工具；生产库须备份后手动迁移。
+4. **人工内容审核**：记录管理员、原因、版本和内容快照；内容变更时拒绝过期页面的审核请求。
+5. **身份与输入校验**：覆盖 JWT 账号绑定、测评整数答案和用户会话归属等。
+6. **验证范围**：后端测试使用 H2 与独立 MySQL 容器，前端有功能测试和构建；不等于真实外部模型、账号或生产验收。
 
 ---
 
@@ -66,26 +64,31 @@
 |------|------|------|
 | JDK | 21+ | GraalVM 推荐 |
 | Maven | 3.9+ | |
-| MySQL | 8.0+ | 建表脚本见 `sql/` |
-| Milvus | 2.4+ | 向量库，集合名 `investment_edu_v40` |
-| Elasticsearch | 8.11+ | 全文检索，索引名 `investment_edu_v40` |
-| DashScope API | - | 百炼平台 Key（qwen-plus + text-embedding-v4） |
-| (可选) BGE-Reranker | - | 本地/云端部署，启用 `rerank.enabled=true` |
+| MySQL | 8.0+ | 建表与升级脚本见 `smart-assistant/db/migrations/`，执行说明见 `smart-assistant/db/README.md` |
+| Milvus | 2.4+ | 集合名称和 embedding 维度须与运行配置相符 |
+| Elasticsearch | - | BM25 关键词检索；索引与映射须按运行配置核对 |
+| DashScope API | - | 对话和 embedding 模型须与运行配置相符 |
+| (可选) 外部 Reranker | - | 需要独立部署并配置 `rerank.enabled=true`、`base-url` 和模型 |
 
 ### 后端启动
 
 ```bash
 cd smart-assistant
 
-# 1. 配置 application.yml（或用环境变量覆盖）
-# 必填：MYSQL_USERNAME, MYSQL_PASSWORD, DASHSCOPE_API_KEY
+# 1. 配置 application.yml 或环境变量，并配置模型、JWT、Milvus、Elasticsearch
+# Windows PowerShell：复制 src/main/resources/application-example.yml 为 application.yml
+# 常用环境变量：DB_USERNAME, DB_PASSWORD, DASHSCOPE_API_KEY, JWT_SECRET
+# 启动前执行 db/migrations/V001、V002，详见 db/README.md
 
 # 2. 编译打包
 mvn -DskipTests package
 
 # 3. 运行
-java -jar target/smart-assistant-1.0.0.jar
+java -jar target/smart-assistant-0.0.1-SNAPSHOT.jar
+# 后端默认端口为 8081：http://localhost:8081
 ```
+
+默认端口由 `smart-assistant/src/main/resources/application.properties` 设置，配置模板也使用 8081。可通过 `SERVER_PORT` 环境变量修改；如果本地已有 `application.yml`，请同步其中的 `server.port`。
 
 ### 前端启动
 
@@ -96,17 +99,20 @@ npm run dev
 # 访问 http://localhost:5173
 ```
 
+前端开发服务将 `/api` 和 `/uploads` 转发到 `http://localhost:8081`。如果修改后端端口，请在运行 `npm run dev` 前设置 `VITE_API_PROXY_TARGET` 为对应的后端地址，例如 PowerShell：`$env:VITE_API_PROXY_TARGET='http://localhost:18082'`。修改环境变量后需重启前端开发服务。
+
+GitHub 和微信的默认回调地址也使用 8081。已配置第三方登录时，请同步提供方后台的回调地址；自定义地址分别使用 `GITHUB_REDIRECT_URI` 和 `WECHAT_REDIRECT_URI` 环境变量。
+
 ### 环境变量示例
 
 ```bash
-export MYSQL_USERNAME=root
-export MYSQL_PASSWORD=your_password
+export DB_USERNAME=root
+export DB_PASSWORD=your_password
 export DASHSCOPE_API_KEY=sk-xxx
 export JWT_SECRET=your_jwt_secret_32_chars_min
 export GITHUB_CLIENT_SECRET=xxx   # 可选，GitHub 登录
-# export RERANK_BASE_URL=http://localhost:8000/v1/rerank  # 可选，启用重排
-# export RERANK_API_KEY=xxx        # 可选
-# export RERANK_MODEL=BAAI/bge-reranker-v2-m3
+# Reranker 如需启用，请在 application.yml 配置 rerank.enabled、base-url 和 model。
+# GitHub 或微信登录时，按 application-example.yml 配置对应 OAuth 环境变量。
 ```
 
 ---
@@ -117,13 +123,16 @@ export GITHUB_CLIENT_SECRET=xxx   # 可选，GitHub 登录
 |------|------|------|
 | `/api/chat` | POST | 同步问答（含会话持久化） |
 | `/api/chat/stream` | POST | SSE 流式问答 |
-| `/api/agent/graph` | POST | 状态图 Agent（意图→检索→模拟→合规） |
-| `/api/user/simulation/products` | GET | 模拟标的池 |
-| `/api/user/simulation/analyze` | POST | 组合适当性诊断 |
+| `/api/agent/guidance` | POST | 兼容旧返回格式，内部统一调用新版 Agent |
+| `/api/agent/graph` | POST | Agent 状态图；模拟组合功能不可用 |
+| `/api/session/{sessionId}/messages/page` | GET | 聊天历史游标分页，支持 `beforeId` 和 `pageSize` |
+| `/api/admin/diary/list`、`/api/admin/chat/list` | GET | 日记与问答人工审核列表 |
+| `/api/admin/diary/{id}/audit`、`/api/admin/chat/{id}/audit` | PUT | 通过或驳回，须提交 `contentVersion`，驳回必填原因 |
+| `/api/admin/content-audit/logs` | GET | 查看审核操作记录与当时内容快照 |
 | `/api/user/assessment/questions` | GET | 风测题库 |
 | `/api/user/assessment/submit` | POST | 提交风测答案 |
 
-完整接口文档：启动后访问 `http://localhost:8080/swagger-ui.html`（如已集成 knife4j）
+接口通过 Spring MVC Controller 提供；项目未集成 Swagger/Knife4j 自动 API 文档。
 
 ---
 
@@ -133,21 +142,17 @@ export GITHUB_CLIENT_SECRET=xxx   # 可选，GitHub 登录
 Demo/
 ├── fronted/                    # Vue 3 前端
 │   ├── src/
-│   │   ├── views/             # 页面：ChatView, SimTradeView, RiskAssessmentView...
+│   │   ├── views/             # 页面：ChatView, InvestmentDiaryView 等
 │   │   ├── api/               # 接口封装
 │   │   └── components/        # MarkdownRenderer 等
 │   └── vite.config.js
 │
 └── smart-assistant/            # Spring Boot 后端
     ├── src/main/java/com/investedu/smartassistant/
-    │   ├── agent/             # StateGraphEngine, InvestmentAgentGraph, GraphState
-    │   ├── retriever/         # HybridRetriever (向量+BM25+HyDE+重排)
-    │   ├── service/           # 业务服务
-    │   │   ├── DocumentProcessor    # PDF 语义分割
-    │   │   ├── SimulationService    # 模拟诊断
-    │   │   ├── RerankService        # Cross-Encoder 重排
-    │   │   └── ComplianceResponseValidator
-    │   ├── mcp/               # MCP 协议实现
+    │   ├── agent/             # InvestmentAgentGraph、GraphState
+    │   ├── retriever/         # Milvus + Elasticsearch 混合检索
+    │   ├── service/           # 问答、风险测评、审核和文章索引等业务
+    │   ├── mcp/               # 示例资源，不代表已连接真实券商或行情
     │   ├── controller/        # REST Controller
     │   ├── entity/            # 实体类
     │   └── config/            # AiConfig, SecurityConfig...
@@ -171,25 +176,16 @@ rerank:
 
 > 本地部署推荐：`docker run -p 8000:8000 ghcr.io/flag-open/flag-embedding:bge-reranker-v2-m3`
 
-### MCP 资源服务
+### 第三方接入
 
-```yaml
-mcp:
-  server:
-    enabled: true
-    transport: stdio
-  client:
-    transport: stdio
-    server-command: "java -jar mcp-finance-server.jar"
-```
+GitHub 和微信登录、BGE Reranker、Milvus 及 Elasticsearch 的实际接入取决于有效配置和可访问的外部服务。MCP 目录中的数据资源为示例实现，不代表真实券商持仓或行情已接通；生产部署前须在隔离环境完成接入与安全验收。
 
 ---
 
 ## 监控与可观测
 
 - **Prometheus**：`/actuator/prometheus`（需 `management.endpoints.web.exposure.include=prometheus`）
-- **Grafana 仪表板**：导入 `grafana/dashboard.json`（含 Token 成本、耗时 P99、重试率、命中率）
-- **LangSmith**：配置 `LANGCHAIN_API_KEY` 与 `LANGCHAIN_PROJECT` 自动上报 Trace
+本仓库未附带 Grafana 仪表板。Actuator、Prometheus 及外部链路追踪须按部署环境的配置分别启用和验证。
 
 ---
 
@@ -197,9 +193,8 @@ mcp:
 
 | 场景 | 建议 |
 |------|------|
-| 开发/演示 | 单机 Docker Compose（MySQL + Milvus + ES + 应用） |
-| 生产 | K8s 部署，Milvus/ES 走独立集群，网关挂载 WAF |
-| 多租户 | Schema 隔离 + 租户级 Milvus Partition |
+| 开发/演示 | 在隔离环境配置并运行 MySQL、Milvus、Elasticsearch 与应用 |
+| 生产 | 先完成代码审查、数据库备份和实际外部服务验收，再制定部署方案 |
 
 ---
 
@@ -207,25 +202,17 @@ mcp:
 
 1. Fork 本仓库
 2. 新建分支 `feat/xxx` 或 `fix/xxx`
-3. 提交 PR，**必须包含单元测试**（见 `src/test`）
-4. CI 通过后合入主分支
+3. 提交 PR；涉及业务改动时附上相应回归测试与验证结果。
+4. 合并前由维护者审查改动。
 
 ---
 
 ## 许可证
 
-Apache-2.0 License — 可商用、可修改、可分发，保留版权声明即可。
+仓库根目录未包含单独的 `LICENSE` 文件。使用、修改或再发布前，请先确认该项目适用的许可。
 
 ---
 
-## 致谢
+## 问题与反馈
 
-- [LangChain4j](https://github.com/langchain4j/langchain4j) — Java LLM 编排框架
-- [Milvus](https://milvus.io/) — 向量数据库
-- [FlagEmbedding](https://github.com/FlagOpen/FlagEmbedding) — BGE 重排模型
-- [阿里云百炼](https://bailian.console.aliyun.com/) — Qwen + Embedding API
-
----
-
-**Star ⭐ 如果这个项目对你有帮助！**  
-有问题欢迎提 [Issue](https://github.com/your-repo/issues) 或发 PR。
+请通过[GitHub Issues](https://github.com/mx5211314/Market_EntryEducation-Java_Ai/issues)报告问题，并附上复现步骤、相关日志和运行环境；切勿提交密码、令牌或其他凭据。

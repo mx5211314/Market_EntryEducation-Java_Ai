@@ -30,16 +30,22 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     }
 
     @Override
+    protected boolean shouldNotFilterAsyncDispatch() {
+        // SSE 完成时的异步分派仍要恢复 JWT 身份，否则已发送的回答会被权限检查中断。
+        return false;
+    }
+
+    @Override
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
         String authHeader = request.getHeader("Authorization");
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             String token = authHeader.substring(7);
-            if (jwtUtil.validateToken(token)) {
-                String username = jwtUtil.getUsernameFromToken(token);
-                User user = userMapper.findByUsername(username);
-                if (user != null) {
+            Long userId = jwtUtil.getUserIdFromToken(token);
+            if (userId != null) {
+                User user = userMapper.selectById(userId);
+                if (user != null && Integer.valueOf(1).equals(user.getStatus())) {
                     List<SimpleGrantedAuthority> authorities = new ArrayList<>();
                     if ("ADMIN".equals(user.getRole())) {
                         authorities.add(new SimpleGrantedAuthority("ROLE_ADMIN"));
@@ -47,7 +53,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         authorities.add(new SimpleGrantedAuthority("ROLE_USER"));
                     }
                     // principal 直接放 User 实体：过滤器这里已经查过一次库，
-                    // controller 再用 AuthContext 取就不必第二次 findByUsername
+                    // controller 再用 AuthContext 取就不必第二次查询
                     UsernamePasswordAuthenticationToken authentication =
                             new UsernamePasswordAuthenticationToken(user, null, authorities);
                     authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));

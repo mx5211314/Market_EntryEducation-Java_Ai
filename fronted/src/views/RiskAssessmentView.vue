@@ -25,15 +25,29 @@
           <div class="intro-card">
             <div class="intro-icon">📊</div>
             <h2>{{ latest?.exists ? '重新评估您的风险承受能力' : '开始您的风险承受能力评估' }}</h2>
+            <div v-if="questionsLoading" class="question-state" role="status">正在加载测评题目…</div>
+            <div v-else-if="questionsError" class="question-state" role="alert">
+              <p>{{ questionsError }}</p>
+              <button type="button" class="ghost-btn" @click="loadQuestions">重新加载题库</button>
+            </div>
+            <template v-else>
             <p class="intro-desc">
-              共 {{ questions.length }} 道题，约 2 分钟完成。请如实作答，测评结果将用于判断您适合参与的业务范围，
-              并作为 AI 助手给出建议时的依据。
+              共 {{ questions.length }} 道题，约 2 分钟完成。请按自身真实情况作答，结果用于了解风险承受程度。
+            </p>
+            <p class="intro-disclaimer">
+              这是风险承受能力自评，不是投资能力认证，不预测收益，也不构成具体产品推荐。
             </p>
             <div class="intro-meta">
               <span><el-icon><Tickets /></el-icon> {{ questions.length }} 题</span>
               <span><el-icon><Clock /></el-icon> 约 2 分钟</span>
               <span><el-icon><Lock /></el-icon> 结果仅您可见</span>
             </div>
+            <div v-if="draftProgress" class="draft-progress" role="status">
+              <p>本标签页有未完成的测评，已答 {{ draftProgress.answers.filter(answer => answer != null).length }} / {{ questions.length }} 题。</p>
+              <span>确认风险揭示书后，可继续上次作答。</span>
+              <button type="button" class="ghost-btn" @click="discardProgress">清除暂存，重新开始</button>
+            </div>
+            <p v-else-if="draftNotice" class="intro-foot" role="status">{{ draftNotice }}</p>
 
             <!-- 风险揭示书：正式业务里必须先签署才能出具评估结果，这里做成折叠+勾选 -->
             <div class="disclosure">
@@ -51,9 +65,10 @@
             </div>
 
             <button class="primary-btn" @click="startQuiz" :disabled="!questions.length || !agreed">
-              {{ latest?.exists ? '重新测评' : '开始测评' }}
+              {{ draftProgress ? '继续上次测评' : latest?.exists ? '重新测评' : '开始测评' }}
             </button>
             <p class="intro-foot" v-if="!agreed">请先确认风险揭示书后开始测评</p>
+            </template>
           </div>
 
           <!-- 到期提醒：券商的做法是过期后必须重测才能继续交易，这里做成醒目横条 -->
@@ -93,6 +108,7 @@
                 {{ i + 1 }}
               </span>
             </div>
+            <p class="progress-note">{{ draftStorageUnavailable ? '当前浏览器无法暂存进度，请完成测评后再离开。' : '作答进度仅暂存在当前标签页，24 小时内返回可继续。' }}</p>
           </div>
 
           <el-alert
@@ -318,6 +334,70 @@ const history = ref([])
 const showMissing = ref(false)
 const agreed = ref(false)
 const disclosureOpen = ref(false)
+const questionsLoading = ref(true)
+const questionsError = ref('')
+const draftProgress = ref(null)
+const draftNotice = ref('')
+const draftStorageUnavailable = ref(false)
+let questionsRequest = 0
+
+// 暂存只使用当前标签页，并按账号隔离；不缓存风险揭示书的确认。
+const getDraftKey = () => {
+  try {
+    const username = sessionStorage.getItem('username') || JSON.parse(sessionStorage.getItem('userInfo') || '{}').username
+    return username ? `assessment-progress:${encodeURIComponent(username)}` : null
+  } catch { return null }
+}
+const draftKey = getDraftKey()
+const questionSignature = () => JSON.stringify([DISCLOSURE, questions.value.map(q => [q.id, q.text, q.dimension, q.options])])
+const clearStoredProgress = () => {
+  try { if (draftKey) sessionStorage.removeItem(draftKey) } catch { draftStorageUnavailable.value = true }
+}
+const restoreProgress = () => {
+  draftProgress.value = null
+  if (!draftKey || getDraftKey() !== draftKey) {
+    draftStorageUnavailable.value = true
+    return
+  }
+  try {
+    const raw = sessionStorage.getItem(draftKey)
+    if (!raw) return
+    const saved = JSON.parse(raw)
+    const age = Date.now() - saved.savedAt
+    const valid = saved.version === 1 && Number.isFinite(age) && age >= 0 && age < 86400000
+      && saved.signature === questionSignature()
+      && Array.isArray(saved.answers) && saved.answers.length === questions.value.length
+      && saved.answers.some(answer => answer != null)
+      && saved.answers.every((answer, i) => answer === null || questions.value[i].options.some(option => option.value === answer))
+      && Number.isInteger(saved.current) && saved.current >= 0 && saved.current < questions.value.length
+    if (valid) draftProgress.value = saved
+    else {
+      clearStoredProgress()
+      draftNotice.value = '题库已更新或暂存已过期，请重新作答。'
+    }
+  } catch {
+    clearStoredProgress()
+    draftNotice.value = '暂存进度无法恢复，请重新作答。'
+  }
+}
+const persistProgress = () => {
+  if (stage.value !== 'quiz' || !answers.value.some(answer => answer != null)) return
+  if (!draftKey || getDraftKey() !== draftKey) {
+    draftStorageUnavailable.value = true
+    return
+  }
+  try {
+    sessionStorage.setItem(draftKey, JSON.stringify({ version: 1, signature: questionSignature(),
+      answers: answers.value, current: current.value, savedAt: Date.now() }))
+    draftStorageUnavailable.value = false
+  } catch { draftStorageUnavailable.value = true }
+}
+const discardProgress = () => {
+  clearStoredProgress()
+  draftProgress.value = null
+  draftNotice.value = '已清除暂存，确认风险揭示书后可重新开始。'
+}
+watch([answers, current], persistProgress, { deep: true, flush: 'sync' })
 const radarRef = ref(null)
 let radarChart = null
 
@@ -407,11 +487,23 @@ watch([stage, result], async () => {
 })
 
 const loadQuestions = async () => {
+  const requestId = ++questionsRequest
+  questionsLoading.value = true
+  questionsError.value = ''
   try {
-    questions.value = await getAssessmentQuestions() || []
+    const loaded = await getAssessmentQuestions({ silentError: true })
+    if (requestId !== questionsRequest) return
+    if (!Array.isArray(loaded) || !loaded.length || loaded.some(question => !Array.isArray(question.options) || !question.options.length)) {
+      questionsError.value = '测评题目暂不可用，请稍后重新加载。'
+      return
+    }
+    questions.value = loaded
     answers.value = new Array(questions.value.length).fill(null)
+    restoreProgress()
   } catch (e) {
-    ElMessage.error('题库加载失败，请稍后重试')
+    if (requestId === questionsRequest) questionsError.value = '题库加载失败，请检查网络后重新加载。'
+  } finally {
+    if (requestId === questionsRequest) questionsLoading.value = false
   }
 }
 
@@ -434,8 +526,10 @@ const loadHistory = async () => {
 }
 
 const startQuiz = () => {
-  answers.value = new Array(questions.value.length).fill(null)
-  current.value = 0
+  if (questionsLoading.value || questionsError.value || !questions.value.length || !agreed.value) return
+  answers.value = draftProgress.value ? [...draftProgress.value.answers] : new Array(questions.value.length).fill(null)
+  current.value = draftProgress.value?.current || 0
+  draftProgress.value = null
   showMissing.value = false
   stage.value = 'quiz'
 }
@@ -444,6 +538,7 @@ const startQuiz = () => {
 let advanceTimer = null
 
 const pick = (value) => {
+  if (submitting.value) return
   answers.value[current.value] = value
   if (advanceTimer) clearTimeout(advanceTimer)
   if (current.value < questions.value.length - 1) {
@@ -456,6 +551,7 @@ const pick = (value) => {
 }
 
 const goTo = (index) => {
+  if (submitting.value) return
   if (index < 0 || index >= questions.value.length) return
   if (advanceTimer) clearTimeout(advanceTimer)
   advanceTimer = null
@@ -466,6 +562,7 @@ const prev = () => goTo(current.value - 1)
 const next = () => goTo(current.value + 1)
 
 const submit = async () => {
+  if (submitting.value || stage.value !== 'quiz' || !agreed.value || !questions.value.length) return
   if (missingList.value.length) {
     showMissing.value = true
     goTo(missingList.value[0] - 1)
@@ -476,8 +573,10 @@ const submit = async () => {
   try {
     result.value = await submitAssessment(answers.value, agreed.value)
     stage.value = 'result'
+    clearStoredProgress()
+    draftProgress.value = null
     // 结果刚出来就刷新全局适当性状态：导航红点和模拟引导的准入要立刻跟上
-    suitability.load(true)
+    suitability.load(true).catch(() => {})
     await Promise.all([loadLatest(), loadHistory()])
   } catch (e) {
     ElMessage.error(e?.response?.data?.message || '提交失败，请稍后重试')
@@ -536,6 +635,8 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  persistProgress()
+  questionsRequest++
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', onResize)
   disposeRadar()
@@ -697,6 +798,13 @@ $line: rgba(64, 158, 255, 0.15);
   &:hover:not(:disabled) { color: $brand; border-color: $brand; }
   &:disabled { color: #c0c4cc; border-color: rgba(64, 158, 255, 0.12); cursor: not-allowed; }
 }
+.question-state, .draft-progress {
+  margin: 20px 0; padding: 18px; border: 1px solid $line; border-radius: 10px;
+  background: rgba(64, 158, 255, 0.04); color: #606266; font-size: 14px; line-height: 1.8;
+  .ghost-btn { display: block; margin: 12px auto 0; max-width: 100%; white-space: normal; }
+}
+.draft-progress span, .progress-note { color: #727780; font-size: 13px; line-height: 1.7; }
+.progress-note { margin-top: 12px; }
 
 .intro-card {
   background: linear-gradient(135deg, rgba(64, 158, 255, 0.06), rgba(103, 194, 58, 0.04));
@@ -720,6 +828,19 @@ $line: rgba(64, 158, 255, 0.15);
     font-size: 14px;
     line-height: 1.9;
     color: #666;
+  }
+
+  .intro-disclaimer {
+    max-width: 520px;
+    margin: -8px auto 20px;
+    padding: 10px 14px;
+    border-left: 3px solid #e6a23c;
+    border-radius: 4px;
+    background: rgba(230, 162, 60, 0.08);
+    color: #765b2d;
+    font-size: 13px;
+    line-height: 1.7;
+    text-align: left;
   }
 
   .intro-meta {

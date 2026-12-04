@@ -67,6 +67,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft, User, Lock } from '@element-plus/icons-vue'
 import { login, getGithubLoginUrl } from '@/api/auth'
+import { rememberOAuthState, consumeOAuthState } from '@/utils/oauth'
 
 const router = useRouter()
 const route = useRoute()
@@ -100,12 +101,12 @@ const saveAndRedirect = (info) => {
     }))
 
     if (info.role === 'ADMIN') {
-        router.push('/admin/dashboard')
+        router.replace('/admin/dashboard')
         return
     }
     const redirect = sessionStorage.getItem('redirect') || '/'
     sessionStorage.removeItem('redirect')
-    router.push(redirect)
+    router.replace(redirect)
 }
 
 const submitForm = async (formEl) => {
@@ -133,6 +134,7 @@ const loginWithGithub = async () => {
     githubLoading.value = true
     try {
         const url = await getGithubLoginUrl()
+        rememberOAuthState(url)
         window.location.href = url
     } catch (error) {
         githubLoading.value = false
@@ -140,14 +142,21 @@ const loginWithGithub = async () => {
     }
 }
 
-// GitHub 回调是后端 302 带 query 打回本页，这里把 token 落地再跳转
+// 仅接收本浏览器主动发起的授权结果，并清掉地址栏中的临时凭据。
 onMounted(() => {
     if (route.query.error) {
-        ElMessage.error('GitHub 登录失败，请重试或使用账号密码登录')
+        consumeOAuthState(null)
+        ElMessage.error('第三方登录失败，请重新发起或使用账号密码登录')
         router.replace({ path: '/auth/login', query: {} })
         return
     }
     if (route.query.token) {
+        if (!consumeOAuthState(route.query.state)) {
+            ElMessage.error('登录校验已失效，请重新发起登录')
+            router.replace({ path: '/auth/login', query: {} })
+            return
+        }
+        window.history.replaceState(window.history.state, '', '/auth/login')
         saveAndRedirect({
             token: String(route.query.token),
             username: String(route.query.username || ''),

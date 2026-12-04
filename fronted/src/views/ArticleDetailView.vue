@@ -8,13 +8,26 @@
           <span>返回</span>
         </div>
         <span class="head-sep">/</span>
-        <span class="head-crumb" @click="router.push('/knowledge')">金融法规知识库</span>
+        <span class="head-crumb" @click="router.push('/knowledge')">投资知识库</span>
         <span class="head-sep" v-if="article.category">/</span>
         <span class="head-current" v-if="article.category">{{ article.category }}</span>
       </div>
     </div>
 
-    <div class="content" v-if="article.id">
+    <div v-if="loading" class="loading-state" role="status">
+      <el-icon class="is-loading" :size="32"><Loading /></el-icon>
+      <p>正在加载文章…</p>
+    </div>
+    <div v-else-if="loadError" class="loading-state error-state" role="alert">
+      <h2>{{ loadError.title }}</h2>
+      <p>{{ loadError.description }}</p>
+      <div class="state-actions">
+        <el-button v-if="loadError.needsLogin" type="primary" @click="loginToRead">去登录</el-button>
+        <el-button v-if="loadError.retryable" :type="loadError.needsLogin ? 'default' : 'primary'" @click="loadArticle()">重新加载</el-button>
+        <el-button @click="router.push('/knowledge')">返回知识库</el-button>
+      </div>
+    </div>
+    <div class="content" v-else-if="article.id">
       <!-- 文章信息卡片 -->
       <div class="article-card">
         <div class="cover-banner" v-if="article.coverImage">
@@ -71,7 +84,7 @@
 
       <!-- 操作按钮 -->
       <div class="action-buttons">
-        <el-button type="primary" @click="toggleFavorite">
+        <el-button type="primary" :loading="favoriteBusy" @click="toggleFavorite">
           <el-icon><Star :class="{ filled: favorited }" /></el-icon>
           {{ favorited ? '取消收藏' : '收藏文章' }}
         </el-button>
@@ -115,17 +128,12 @@
       </div>
     </div>
 
-    <!-- 加载状态 -->
-    <div v-else class="loading-state">
-      <el-icon class="is-loading" :size="32"><Loading /></el-icon>
-      <p>加载中...</p>
-    </div>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
-import { useRoute, useRouter, onBeforeRouteUpdate } from 'vue-router'
+import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   getKnowledgeDetail, getRecommendList,
@@ -144,6 +152,19 @@ const router = useRouter()
 const article = ref({})
 const favorited = ref(false)
 const recommendList = ref([])
+const loading = ref(true)
+const loadError = ref(null)
+const favoriteBusy = ref(false)
+let articleRequest = 0
+const isCurrentArticle = requestId => requestId === articleRequest
+
+const loginToRead = () => {
+  if (loadError.value?.needsLogin) {
+    for (const key of ['token', 'username', 'nickname', 'role', 'userInfo']) sessionStorage.removeItem(key)
+  }
+  sessionStorage.setItem('redirect', route.fullPath)
+  router.push('/auth/login')
+}
 
 const isHtmlContent = computed(() => /<(p|div|h[1-6]|ul|ol|img|blockquote|pre)[\s>]/i.test(article.value.content || ''))
 
@@ -161,53 +182,80 @@ const goToArticle = (id) => {
 
 // 切换收藏
 const toggleFavorite = async () => {
+  if (favoriteBusy.value || !article.value.id) return
+  const requestId = articleRequest
+  const articleId = article.value.id
+  if (!sessionStorage.getItem('token')) {
+    loginToRead()
+    return
+  }
+  favoriteBusy.value = true
   try {
-    // 检查是否已登录
-    const token = sessionStorage.getItem('token');
-    if (!token) {
-      ElMessage.warning('请先登录后操作');
-      return;
-    }
-
     if (favorited.value) {
-      await removeFavorite(route.params.id)
+      await removeFavorite(articleId)
+      if (!isCurrentArticle(requestId)) return
       favorited.value = false
       ElMessage.success('已取消收藏')
     } else {
-      await addFavorite(route.params.id)
+      await addFavorite(articleId)
+      if (!isCurrentArticle(requestId)) return
       favorited.value = true
       ElMessage.success('收藏成功')
     }
   } catch (e) {
     // 拦截器已提示后端返回的原因
+  } finally {
+    if (isCurrentArticle(requestId)) favoriteBusy.value = false
   }
 }
 
-const loadArticle = async () => {
+const loadArticle = async (articleId = route.params.id) => {
+  const requestId = ++articleRequest
+  loading.value = true
+  loadError.value = null
+  article.value = {}
+  favorited.value = false
+  favoriteBusy.value = false
+  recommendList.value = []
   try {
-    const res = await getKnowledgeDetail(route.params.id);
-    article.value = res;
-
-    // 检查收藏状态（需要登录）
-    if (sessionStorage.getItem('token')) {
-      try {
-        const checkRes = await checkFavorite(route.params.id);
-        favorited.value = checkRes?.favorited || false;
-      } catch (e) {
-        favorited.value = false;
-      }
-    }
-
-    // 加载相关文章（同一分类）
-    loadRecommend(article.value.category);
+    const res = await getKnowledgeDetail(articleId, { silentError: true })
+    if (!isCurrentArticle(requestId)) return
+    if (!res?.id) throw { response: { status: 404 } }
+    article.value = res
   } catch (e) {
-    console.error('加载文章失败:', e);
-    ElMessage.error('加载文章失败');
+    if (!isCurrentArticle(requestId)) return
+    const status = e.response?.status
+    const needsLogin = status === 401 || (status === 403 && !sessionStorage.getItem('token'))
+    const missing = status === 404 || status === 410
+    loadError.value = {
+      needsLogin,
+      retryable: !missing,
+      title: needsLogin ? '当前文章需要登录后查看' : missing ? '文章不存在或已下架' : status === 403 ? '暂时无法访问这篇文章' : '文章加载失败',
+      description: needsLogin ? '登录后将返回这篇文章继续阅读。' : missing ? '可以返回知识库，阅读其他文章。' : status === 403 ? '当前账号没有访问权限，可重新加载或联系管理员。' : '请检查网络连接，然后重新加载。'
+    }
+    return
+  } finally {
+    if (isCurrentArticle(requestId)) loading.value = false
+  }
+  if (!isCurrentArticle(requestId)) return
+  await Promise.all([loadFavorite(articleId, requestId), loadRecommend(article.value.category, articleId, requestId)])
+}
+
+const loadFavorite = async (articleId, requestId) => {
+  if (!sessionStorage.getItem('token')) return
+  favoriteBusy.value = true
+  try {
+    const res = await checkFavorite(articleId, { silentError: true })
+    if (isCurrentArticle(requestId)) favorited.value = res?.favorited === true
+  } catch (e) {
+    // 收藏状态加载失败不影响正文阅读。
+  } finally {
+    if (isCurrentArticle(requestId)) favoriteBusy.value = false
   }
 }
 
 // 加载相关文章
-const loadRecommend = async (category) => {
+const loadRecommend = async (category, articleId, requestId) => {
   try {
     const params = {
       pageNum: 1,
@@ -216,19 +264,16 @@ const loadRecommend = async (category) => {
       sortField: 'readCount',
       sortDirection: 'desc'
     };
-    const res = await getRecommendList(params);
-    recommendList.value = (res.records || []).filter(a => a.id !== article.value.id);
+    const res = await getRecommendList(params, { silentError: true })
+    if (isCurrentArticle(requestId)) recommendList.value = (res?.records || []).filter(a => String(a.id) !== String(articleId))
   } catch (e) {
     console.error('加载推荐失败:', e);
   }
 }
 
-// 监听路由参数变化
-onBeforeRouteUpdate((to, from) => {
-  if (to.params.id !== from.params.id) {
-    loadArticle();
-  }
-})
+// 等路由提交后再读取新 ID，前进、后退与相关推荐共用同一加载入口。
+watch(() => route.params.id, id => { loadArticle(id) }, { immediate: true })
+onBeforeUnmount(() => { articleRequest++ })
 
 // 分享文章
 const handleShare = () => {
@@ -260,11 +305,6 @@ const formatNumber = (num) => {
   return num
 }
 
-onMounted(() => {
-  console.log('文章详情页加载');
-  console.log('当前参数:', route.params);
-  loadArticle();
-});
 </script>
 
 <style scoped lang="scss">
@@ -672,6 +712,13 @@ $line: rgba(64, 158, 255, 0.15);
     color: $brand;
     margin-bottom: 14px;
   }
+}
+.error-state {
+  text-align: center;
+  h2 { margin-bottom: 12px; color: #303133; font-size: 22px; }
+  p { color: #606266; line-height: 1.8; }
+  .state-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 24px; }
+  .state-actions .el-button { margin-left: 0; }
 }
 
 @keyframes rotating {

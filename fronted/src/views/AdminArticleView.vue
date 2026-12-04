@@ -261,12 +261,11 @@ const saveArticle = async () => {
   }
   saving.value = true
   try {
-    if (form.value.id) {
-      await updateArticle(form.value.id, form.value)
-    } else {
-      await createArticle(form.value)
-    }
-    ElMessage.success('保存成功')
+    const result = form.value.id
+      ? await updateArticle(form.value.id, form.value)
+      : await createArticle(form.value)
+    if (result?.indexSynced === false) ElMessage.warning(result.indexMessage || '文章已保存，知识库索引同步失败')
+    else ElMessage.success('保存成功')
     dialogVisible.value = false
     if (!form.value.id) pageNum.value = 1
     loadArticles()
@@ -281,8 +280,9 @@ const saveArticle = async () => {
 const toggleStatus = async (row) => {
   const next = row.status === 1 ? 2 : 1
   try {
-    await updateArticleStatus(row.id, next)
-    ElMessage.success(next === 1 ? '已发布' : '已下架')
+    const result = await updateArticleStatus(row.id, next)
+    if (result?.indexSynced === false) ElMessage.warning(result.message)
+    else ElMessage.success(next === 1 ? '已发布' : '已下架')
     loadArticles()
   } catch (e) {
     // 同上
@@ -298,8 +298,9 @@ const removeArticle = async (row) => {
     return
   }
   try {
-    await deleteArticle(row.id)
-    ElMessage.success('已删除')
+    const result = await deleteArticle(row.id)
+    if (result?.indexSynced === false) ElMessage.warning(result.message)
+    else ElMessage.success('已删除')
     loadArticles()
   } catch (e) {
     // 同上

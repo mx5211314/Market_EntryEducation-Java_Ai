@@ -81,7 +81,7 @@ const SUBTITLES = {
   '/admin/dashboard': '平台整体运营数据',
   '/admin/users': '账号、角色与状态维护',
   '/admin/articles': '知识库内容的创建与上下架',
-  '/admin/content-audit': '投资日记、问答记录、模拟组合审核'
+  '/admin/content-audit': '投资日记与问答记录的人工审核'
 }
 const subtitle = computed(() => SUBTITLES[route.path] || '')
 

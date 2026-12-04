@@ -3,10 +3,10 @@
     <el-container>
       <el-header height="60px">
         <div class="header-content">
-          <div class="logo">
+          <router-link to="/" class="logo" aria-label="入市学习助手首页">
             <el-icon size="24" color="#409eff"><Monitor /></el-icon>
-            <span>智能投资助手</span>
-          </div>
+            <span>入市学习助手</span>
+          </router-link>
           <el-menu
             mode="horizontal"
             :router="true"
@@ -14,25 +14,24 @@
             class="nav-menu"
           >
             <el-menu-item index="/">首页</el-menu-item>
-            <el-menu-item index="/chat">智能问答</el-menu-item>
             <el-menu-item index="/knowledge">知识库</el-menu-item>
+            <el-menu-item index="/chat">智能问答</el-menu-item>
             <el-menu-item index="/assessment">
               风险测评
-              <!-- 模拟引导要靠这个等级做适当性匹配，没测或过期先在导航上提示 -->
+              <!-- 风险测评结果过期或缺失时提示用户更新 -->
               <span
                 class="need-dot"
                 v-if="isLoggedIn && suitability.needsAssessment"
                 :title="suitability.expired ? '风险测评已过期，建议重新测评' : '还没有完成风险测评'"></span>
             </el-menu-item>
-            <el-menu-item index="/simulation">模拟引导</el-menu-item>
             <el-menu-item index="/diary">投资日记</el-menu-item>
           </el-menu>
           <div class="user-actions" v-if="isLoggedIn">
             <el-dropdown @command="handleCommand">
-              <span class="user-info">
+              <button type="button" class="user-info" aria-label="打开账户菜单">
                 <el-avatar :size="32">{{ nickname }}</el-avatar>
                 <span class="nickname">{{ nickname }}</span>
-              </span>
+              </button>
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item command="profile">个人中心</el-dropdown-item>
@@ -42,8 +41,28 @@
               </template>
             </el-dropdown>
           </div>
+          <router-link v-else to="/auth/login" class="login-link">登录</router-link>
+          <button type="button" class="mobile-menu-toggle" aria-label="打开导航菜单"
+            :aria-expanded="mobileMenuOpen" aria-controls="mobile-navigation" @click="mobileMenuOpen = true">
+            <el-icon :size="22"><Menu /></el-icon>
+          </button>
         </div>
       </el-header>
+      <el-drawer v-model="mobileMenuOpen" title="导航菜单" size="min(300px, 90vw)" append-to-body>
+        <nav id="mobile-navigation" class="mobile-navigation" aria-label="主导航">
+          <router-link v-for="item in navigation" :key="item.path" :to="item.path"
+            :aria-current="route.path === item.path ? 'page' : undefined" @click="mobileMenuOpen = false">
+            {{ item.label }}
+            <span v-if="item.path === '/assessment' && isLoggedIn && suitability.needsAssessment" class="assessment-note">待更新</span>
+          </router-link>
+          <template v-if="isLoggedIn">
+            <router-link to="/profile" @click="mobileMenuOpen = false">个人中心</router-link>
+            <router-link to="/favorites" @click="mobileMenuOpen = false">我的收藏</router-link>
+            <button type="button" @click="mobileMenuOpen = false; handleCommand('logout')">退出登录</button>
+          </template>
+          <router-link v-else to="/auth/login" @click="mobileMenuOpen = false">登录 / 注册</router-link>
+        </nav>
+      </el-drawer>
 
       <el-main :class="{ 'no-pad': isFullBleed }">
         <router-view />
@@ -56,13 +75,21 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
-import { Monitor } from '@element-plus/icons-vue'
+import { Monitor, Menu } from '@element-plus/icons-vue'
 import { useSuitabilityStore } from '@/stores/suitability'
 
 const router = useRouter()
 const route = useRoute()
 const suitability = useSuitabilityStore()
 const nickname = ref('用户')
+const mobileMenuOpen = ref(false)
+const navigation = [
+  { path: '/', label: '首页' },
+  { path: '/knowledge', label: '知识库' },
+  { path: '/chat', label: '智能问答' },
+  { path: '/assessment', label: '风险测评' },
+  { path: '/diary', label: '投资日记' }
+]
 
 // 这几个页面自己控制内边距和背景，el-main 再套一层灰底会显得没铺满浏览器
 const isFullBleed = computed(() =>
@@ -96,6 +123,7 @@ onMounted(() => {
 })
 
 watch(() => route.path, (newPath) => {
+  mobileMenuOpen.value = false
   updateUserInfo()
 })
 
@@ -116,7 +144,7 @@ const handleCommand = (command) => {
         sessionStorage.clear()
         updateUserInfo()
         router.push('/auth/login')
-      })
+      }).catch(() => {})
       break
   }
 }
@@ -126,6 +154,8 @@ const handleCommand = (command) => {
 .frontend-layout {
   .el-container {
     height: 100vh;
+    height: 100dvh;
+    min-width: 0;
   }
 
   .el-header {
@@ -160,6 +190,7 @@ const handleCommand = (command) => {
         justify-content: center;
         border-bottom: none;
         flex: 1;
+        min-width: 0;
 
         .need-dot {
           width: 6px;
@@ -189,10 +220,16 @@ const handleCommand = (command) => {
           gap: 8px;
           cursor: pointer;
           padding: 0 8px;
+          border: 0;
+          background: transparent;
 
           .nickname {
             font-size: 14px;
             color: #606266;
+            max-width: 120px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
           }
         }
       }
@@ -200,6 +237,8 @@ const handleCommand = (command) => {
   }
 
   .el-main {
+    min-width: 0;
+    min-height: 0;
     padding: 24px;
     background: #f5f7fa;
 
@@ -208,5 +247,33 @@ const handleCommand = (command) => {
       background: transparent;
     }
   }
+}
+
+.login-link { color: #337ecc; font-size: 14px; padding: 10px 12px; flex-shrink: 0; }
+.mobile-menu-toggle { display: none; }
+.mobile-navigation {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  a, button {
+    display: flex; align-items: center; justify-content: space-between;
+    min-height: 44px; padding: 0 14px; border: 0; border-radius: 8px;
+    background: transparent; color: #303133; text-align: left; font: inherit; cursor: pointer;
+  }
+  a[aria-current="page"] { background: #ecf5ff; color: #337ecc; font-weight: 600; }
+  .assessment-note { font-size: 12px; color: #a65f08; }
+}
+@media (max-width: 900px) {
+  .frontend-layout .el-header .header-content {
+    padding: 0 16px; gap: 8px;
+    .logo { font-size: 17px; gap: 8px; margin-right: auto; min-width: 0; }
+    .nav-menu, .user-actions { display: none; }
+  }
+  .mobile-menu-toggle {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 44px; height: 44px; flex-shrink: 0;
+    border: 0; border-radius: 8px; background: transparent; color: #303133; cursor: pointer;
+  }
+  .frontend-layout .el-main:not(.no-pad) { padding: 12px; }
 }
 </style>

@@ -38,7 +38,7 @@ service.interceptors.response.use(
       if (data.code === 200) {
         return data.data
       } else {
-        if (data.code === 401) {
+        if (data.code === 401 && !response.config.silentError) {
           ElMessage.error('登录过期，请重新登录')
           sessionStorage.removeItem('token')
           sessionStorage.removeItem('username')
@@ -46,10 +46,12 @@ service.interceptors.response.use(
           sessionStorage.removeItem('role')
           sessionStorage.removeItem('userInfo')
           window.location.href = '/auth/login'
-        } else {
+        } else if (!response.config.silentError) {
           ElMessage.error(data.message || '请求失败')
         }
-        return Promise.reject(new Error(data.message || '请求失败'))
+        const error = new Error(data.message || '请求失败')
+        error.response = { ...response, status: data.code }
+        return Promise.reject(error)
       }
     }
     // 后端直接返回数据，没有code字段
@@ -60,7 +62,7 @@ service.interceptors.response.use(
     const status = error.response?.status
     // 后端全局异常处理会带上中文 message，优先展示它，而不是 "Request failed with status code 400"
     const backendMsg = error.response?.data?.message
-    if (status === 401) {
+    if (status === 401 && !error.config?.silentError) {
       ElMessage.error('登录过期，请重新登录')
       sessionStorage.removeItem('token')
       sessionStorage.removeItem('username')
@@ -68,7 +70,7 @@ service.interceptors.response.use(
       sessionStorage.removeItem('role')
       sessionStorage.removeItem('userInfo')
       window.location.href = '/auth/login'
-    } else if (status === 403) {
+    } else if (status === 403 && !error.config?.silentError) {
       ElMessage.error('没有权限访问或登录已过期，请重新登录')
       sessionStorage.removeItem('token')
       sessionStorage.removeItem('username')
@@ -76,7 +78,7 @@ service.interceptors.response.use(
       sessionStorage.removeItem('role')
       sessionStorage.removeItem('userInfo')
       window.location.href = '/auth/login'
-    } else {
+    } else if (!error.config?.silentError) {
       ElMessage.error(backendMsg || error.message || '网络错误')
     }
     return Promise.reject(error)

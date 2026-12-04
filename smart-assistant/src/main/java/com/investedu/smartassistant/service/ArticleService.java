@@ -63,11 +63,14 @@ public class ArticleService {
         article.setUpdatedAt(LocalDateTime.now());
         articleMapper.updateById(article);
         // 正文改了向量也得跟着改，否则 AI 还在引用旧内容
-        articleIndexService.sync(article);
+        boolean synced = articleIndexService.sync(article);
+        article.setIndexSynced(synced);
+        if (!synced) article.setIndexMessage("文章已保存，知识库索引同步失败，请重建索引");
         return article;
     }
 
-    public void updateStatus(Long id, Integer status) {
+    public boolean updateStatus(Long id, Integer status) {
+        if (status == null || status < 0 || status > 2) throw new IllegalArgumentException("文章状态无效");
         Article article = articleMapper.selectById(id);
         if (article == null) throw new RuntimeException("文章不存在");
         article.setStatus(status);
@@ -78,12 +81,12 @@ public class ArticleService {
         article.setUpdatedAt(LocalDateTime.now());
         articleMapper.updateById(article);
         // 发布则建索引，下架则删索引：下架的文章不该再被 AI 引用
-        articleIndexService.sync(article);
+        return articleIndexService.sync(article);
     }
 
-    public void deleteArticle(Long id) {
+    public boolean deleteArticle(Long id) {
         articleMapper.deleteById(id);
-        articleIndexService.remove(id);
+        return articleIndexService.tryRemove(id);
     }
 
     // 用户端查询：只显示已发布的文章，支持分类、关键词、排序
@@ -154,7 +157,7 @@ public class ArticleService {
     }
 
     private void applySort(QueryWrapper<Article> wrapper, String sortField, String sortDirection) {
-        String column = SORTABLE.get(sortField);
+        String column = sortField == null ? null : SORTABLE.get(sortField);
         boolean asc = "asc".equalsIgnoreCase(sortDirection);
         if (column == null) {
             // 未发布时间的老数据排在后面，避免默认排序把它们顶到最前

@@ -16,4 +16,7 @@ public interface ChatSessionMapper extends BaseMapper<ChatSession> {
 
     @Select("SELECT * FROM chat_session WHERE user_id = #{userId} AND session_id = #{sessionId}")
     ChatSession findByUserIdAndSessionId(@Param("userId") Long userId, @Param("sessionId") String sessionId);
+
+    @Select("SELECT * FROM chat_session WHERE user_id = #{userId} AND session_id = #{sessionId} FOR UPDATE")
+    ChatSession lockByUserIdAndSessionId(@Param("userId") Long userId, @Param("sessionId") String sessionId);
 }

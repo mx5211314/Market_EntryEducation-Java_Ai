@@ -10,6 +10,7 @@ import dev.langchain4j.store.embedding.EmbeddingMatch;
 import dev.langchain4j.store.embedding.EmbeddingSearchRequest;
 import dev.langchain4j.store.embedding.EmbeddingStore;
 import com.investedu.smartassistant.service.RerankService;
+import com.investedu.smartassistant.service.ArticleVisibilityService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,6 +38,9 @@ public class HybridRetriever {
     @Autowired
     @Qualifier("milvusEmbeddingStore")
     private EmbeddingStore<TextSegment> milvusStore;
+
+    @Autowired
+    private ArticleVisibilityService articleVisibilityService;
 
     @Autowired(required = false)
     private ChatLanguageModel chatLanguageModel;
@@ -96,6 +100,9 @@ public class HybridRetriever {
         for (TextSegment seg : esResults) {
             if (seen.add(seg.text())) combined.add(seg);
         }
+
+        // 向量清理可能失败，文章的当前发布状态始终以数据库为准。
+        combined = articleVisibilityService.retainPublished(combined);
 
         // 5. 本地 Embedding 重排序（粗排）
         List<TextSegment> reranked = rerankByEmbedding(queryEmbedding, combined, maxResults * 2);

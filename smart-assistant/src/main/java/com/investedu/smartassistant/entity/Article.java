@@ -37,6 +37,12 @@ public class Article {
     @TableField(exist = false)
     private Boolean readFlag;
 
+    @TableField(exist = false)
+    private Boolean indexSynced;
+
+    @TableField(exist = false)
+    private String indexMessage;
+
     public List<String> getTagArray() {
         if (tags == null || tags.isBlank()) return Collections.emptyList();
         return Arrays.stream(tags.split(","))

@@ -31,11 +31,11 @@ export const renameSession = (sessionId, title) => {
   return request.put(`/session/${sessionId}/title`, { title })
 }
 
-export const getSessionDetail = (sessionId) => {
-  return request.get(`/session/${sessionId}/messages`)
+export const getSessionDetail = (sessionId, params = {}) => {
+  return request.get(`/session/${sessionId}/messages/page`, { params: { pageSize: 50, ...params } })
 }
 
-export const sendMessageStream = (data) => {
+export const sendMessageStream = (data, { signal } = {}) => {
   return fetch('/api/chat/stream', {
     method: 'POST',
     headers: {
@@ -43,6 +43,7 @@ export const sendMessageStream = (data) => {
       'Authorization': 'Bearer ' + sessionStorage.getItem('token'),
     },
     body: JSON.stringify(data),
+    signal,
   })
 }
 
@@ -51,34 +52,38 @@ export const getSessionEmotion = (sessionId) => {
   return request.get(`/chat/analyze-session/${sessionId}`)
 }
 
+export const analyzeSession = (sessionId) => {
+  return request.post('/chat/analyze-session', { sessionId })
+}
+
 // 文章相关接口 - 使用公开请求（无需登录）
-export const getKnowledgeList = (params) => {
-  return publicRequest.get('/user/article/list', { params })
+export const getKnowledgeList = (params, config = {}) => {
+  return publicRequest.get('/user/article/list', { ...config, params })
 }
 
 export const getStudyStats = () => {
   return request.get('/user/study/stats')
 }
 
-export const getKnowledgeDetail = (articleId) => {
-  return publicRequest.get(`/user/article/${articleId}`)
+export const getKnowledgeDetail = (articleId, config = {}) => {
+  return publicRequest.get(`/user/article/${articleId}`, config)
 }
 
-export const getRecommendList = (params) => {
-  return publicRequest.get('/user/article/list', { params })
+export const getRecommendList = (params, config = {}) => {
+  return publicRequest.get('/user/article/list', { ...config, params })
 }
 
-export const getArticleCategories = () => {
-  return publicRequest.get('/user/article/categories')
+export const getArticleCategories = (config = {}) => {
+  return publicRequest.get('/user/article/categories', config)
 }
 
 // 收藏接口
-export const getFavoriteList = (params) => {
-  return request.get('/user/favorite/list', { params })
+export const getFavoriteList = (params, config = {}) => {
+  return request.get('/user/favorite/list', { ...config, params })
 }
 
-export const checkFavorite = (articleId) => {
-  return request.get(`/user/favorite/check/${articleId}`)
+export const checkFavorite = (articleId, config = {}) => {
+  return request.get(`/user/favorite/check/${articleId}`, config)
 }
 
 export const addFavorite = (articleId) => {
@@ -90,8 +95,8 @@ export const removeFavorite = (articleId) => {
 }
 
 // 风险测评接口
-export const getAssessmentQuestions = () => {
-  return request.get('/user/assessment/questions')
+export const getAssessmentQuestions = (config = {}) => {
+  return request.get('/user/assessment/questions', config)
 }
 
 export const submitAssessment = (answers, agreed = true) => {

@@ -7,6 +7,16 @@ const publicService = axios.create({
   timeout: 30000,
 })
 
+// 游客仍可阅读；已登录时让后端识别用户并记录学习进度。
+publicService.interceptors.request.use((config) => {
+  const token = sessionStorage.getItem('token')
+  if (token) {
+    config.headers = config.headers || {}
+    config.headers.Authorization = 'Bearer ' + token
+  }
+  return config
+})
+
 // 响应拦截器
 publicService.interceptors.response.use(
   (response) => {
@@ -18,23 +28,25 @@ publicService.interceptors.response.use(
     if (data && typeof data === 'object' && 'code' in data) {
       if (data.code === 200) {
         return data.data
-      } else if (data.code === 401 || data.code === 403) {
-        ElMessage.error('请先登录')
-        return Promise.reject(new Error(data.message || '需要登录'))
       } else {
-        ElMessage.error(data.message || '请求失败')
-        return Promise.reject(new Error(data.message || '请求失败'))
+        const error = new Error(data.message || '请求失败')
+        error.response = { ...response, status: data.code }
+        if (!response.config.silentError) {
+          ElMessage.error({ message: data.code === 401 || data.code === 403 ? '此内容需要登录后查看' : error.message, grouping: true })
+        }
+        return Promise.reject(error)
       }
     }
     return data
   },
   (error) => {
+    if (error.config?.silentError) return Promise.reject(error)
     const status = error.response?.status
     if (status === 401 || status === 403) {
-      ElMessage.error('此内容需要登录后查看')
+      ElMessage.error({ message: '此内容需要登录后查看', grouping: true })
     } else {
       // 后端全局异常处理带的中文 message 比 axios 自带的英文提示有用
-      ElMessage.error(error.response?.data?.message || error.message || '网络错误')
+      ElMessage.error({ message: error.response?.data?.message || error.message || '网络错误', grouping: true })
     }
     return Promise.reject(error)
   }

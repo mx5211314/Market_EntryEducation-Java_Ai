@@ -48,16 +48,17 @@ public class DiaryController {
     public Map<String, Object> update(@PathVariable Long id,
                                       @RequestBody Map<String, Object> body) {
         Long userId = authContext.requireUserId();
-        Diary diary = diaryService.update(id, userId, body);
+        Diary diary = diaryService.require(id, userId);
+        diaryService.applyPartialForm(diary, body);
 
         // 更新后重新审核
         ContentAuditService.AuditResult audit = auditService.preCheckDiary(diary);
         auditService.applyAuditResult(diary, audit);
-        diaryService.update(id, userId, Map.of()); // 触发更新审核字段
 
         if (audit.blocked) {
             return Map.of("success", false, "message", audit.reason, "auditStatus", audit.status);
         }
+        diaryService.savePartial(diary, userId, body);
         return Map.of("success", true, "diary", diary, "auditStatus", audit.status);
     }
 

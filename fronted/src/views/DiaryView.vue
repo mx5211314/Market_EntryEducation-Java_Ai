@@ -16,9 +16,9 @@
       <div class="inner">
         <div class="kpi-row">
           <div class="kpi-card">
-            <span class="kpi-num" :class="scoreClass(stats.disciplineScore)">{{ stats.disciplineScore || 0 }}</span>
-            <span class="kpi-label">纪律分</span>
-            <span class="kpi-hint">全部记录的平均分</span>
+            <span class="kpi-num">{{ stats.pendingCount ?? pending.length }}</span>
+            <span class="kpi-label">待回顾记录</span>
+            <span class="kpi-hint">到期后核对自己的决策与执行</span>
           </div>
           <div class="kpi-card">
             <span class="kpi-num">{{ stats.total || 0 }}</span>
@@ -79,6 +79,8 @@
 
               <div class="card-sub" v-if="d.symbol && d.title">{{ d.title }}</div>
               <p class="card-content" v-if="d.content">{{ d.content }}</p>
+              <el-alert v-if="d.auditStatus === 2" type="warning" :closable="false" show-icon
+                :title="'审核未通过：' + (d.auditReason || '请调整内容后重新保存')" />
 
               <div class="tag-row" v-if="reasonList(d).length">
                 <span v-for="t in reasonList(d)" :key="t" class="reason-tag" :class="{ bad: IRRATIONAL.includes(t) }">
@@ -143,9 +145,9 @@
           <div class="col-right">
             <div class="side-card">
               <div class="side-title">纪律分</div>
-              <div class="ring-row">
+              <div v-if="hasDisciplineScore" class="ring-row">
                 <div class="ring" :class="scoreClass(stats.disciplineScore)">
-                  <span class="ring-num">{{ stats.disciplineScore || 0 }}</span>
+                  <span class="ring-num">{{ stats.disciplineScore }}</span>
                   <span class="ring-unit">分</span>
                 </div>
                 <div class="ring-desc">
@@ -153,6 +155,7 @@
                   <p class="ring-note">写了卖出条件 +20，条件触发后照做 +20，理由含听消息/跟风/情绪冲动要扣分。</p>
                 </div>
               </div>
+              <p v-else class="unrated-note">暂无评分。写下第一条记录后，再回来看自己的决策习惯。</p>
               <div ref="trendRef" class="trend-chart" v-show="(stats.trend || []).length > 1"></div>
             </div>
 
@@ -191,7 +194,7 @@
       </div>
     </div>
     <!-- 记录抽屉：快速档只要一句话，完整档才展开结构化字段，避免每次都填一大张表 -->
-    <el-drawer v-model="drawer" :title="form.id ? '编辑记录' : '写投资日记'" size="520px">
+    <el-drawer v-model="drawer" :title="form.id ? '编辑记录' : '写投资日记'" size="min(520px, 100vw)" :before-close="beforeEditorClose">
       <div class="form-body">
         <div class="mode-row">
           <el-radio-group v-model="form.recordType" size="small">
@@ -272,14 +275,14 @@
         </div>
       </div>
       <template #footer>
-        <button class="ghost-btn" @click="drawer = false">取消</button>
+        <button class="ghost-btn" :disabled="saving" @click="closeEditor">取消</button>
         <button class="primary-btn small" :disabled="saving" @click="save">
           {{ saving ? '保存中…' : '保存' }}
         </button>
       </template>
     </el-drawer>
 
-    <el-dialog v-model="reviewDialog" title="到期对账" width="480px">
+    <el-dialog v-model="reviewDialog" title="到期对账" width="min(480px, calc(100vw - 24px))">
       <div class="review-form" v-if="reviewTarget">
         <div class="rf-plan">
           <span class="rf-label">你当时写的卖出条件</span>
@@ -334,7 +337,7 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRouter, onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { EditPen, BellFilled, WarningFilled, MagicStick } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
@@ -361,6 +364,7 @@ const MOODS = [
 const diaries = ref([])
 const pending = ref([])
 const stats = ref({})
+const hasDisciplineScore = computed(() => Number(stats.value.total) > 0 && stats.value.disciplineScore != null)
 const pageNum = ref(1)
 const pageSize = ref(5)
 const total = ref(0)
@@ -381,6 +385,35 @@ const emptyForm = () => ({
   mood: '冷静', moodScore: 6, content: ''
 })
 const form = ref(emptyForm())
+const savedForm = ref(JSON.stringify(form.value))
+const hasUnsavedChanges = computed(() => drawer.value && JSON.stringify(form.value) !== savedForm.value)
+let discardConfirmation = null
+const confirmEditorLeave = () => {
+  if (saving.value) {
+    ElMessage.warning('正在保存，请稍候再关闭')
+    return Promise.resolve(false)
+  }
+  if (!hasUnsavedChanges.value) return Promise.resolve(true)
+  if (!discardConfirmation) {
+    discardConfirmation = ElMessageBox.confirm('这条日记有未保存的修改，确定放弃吗？', '未保存的日记', {
+      confirmButtonText: '放弃修改', cancelButtonText: '继续编辑', type: 'warning',
+      closeOnClickModal: false
+    }).then(() => true).catch(() => false).finally(() => { discardConfirmation = null })
+  }
+  return discardConfirmation
+}
+const closeEditor = async () => {
+  if (await confirmEditorLeave()) drawer.value = false
+}
+const beforeEditorClose = async (done) => {
+  if (await confirmEditorLeave()) done()
+}
+const onBeforeUnload = (event) => {
+  if (!hasUnsavedChanges.value && !saving.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+onBeforeRouteLeave(confirmEditorLeave)
 const reviewForm = reactive({ triggered: true, executed: true, resultTag: '持平', note: '' })
 const executeRateText = computed(() => {
   const r = stats.value.executeRate
@@ -398,13 +431,13 @@ const dirBars = computed(() => {
 })
 
 const scoreClass = (s) => {
-  if (!s) return 'mid'
+  if (s === null || s === undefined) return 'mid'
   if (s >= 80) return 'high'
   if (s >= 60) return 'mid'
   return 'low'
 }
 const scoreText = (s) => {
-  if (!s) return '还没有足够记录'
+  if (s === null || s === undefined) return '还没有足够记录'
   if (s >= 80) return '纪律良好，计划基本能落地'
   if (s >= 60) return '有计划，但执行还有空间'
   return '决策偏随性，先从写卖出条件开始'
@@ -480,11 +513,14 @@ const changePage = async (p) => {
 }
 
 const openCreate = () => {
+  if (drawer.value && (hasUnsavedChanges.value || saving.value)) return
   form.value = emptyForm()
+  savedForm.value = JSON.stringify(form.value)
   drawer.value = true
 }
 
 const openEdit = (d) => {
+  if (drawer.value && (hasUnsavedChanges.value || saving.value)) return
   form.value = {
     id: d.id,
     recordType: d.recordType === 'full' ? 'full' : 'quick',
@@ -499,13 +535,15 @@ const openEdit = (d) => {
     moodScore: d.moodScore ?? 6,
     content: d.content || ''
   }
+  savedForm.value = JSON.stringify(form.value)
   drawer.value = true
 }
 
 const save = async () => {
+  if (saving.value) return
   const f = form.value
-  if (!f.title && !f.content) {
-    ElMessage.warning('至少写个标题或内容')
+  if (!f.content.trim()) {
+    ElMessage.warning('请填写日记内容')
     return
   }
   if (f.recordType === 'full' && !f.sellPlan.trim()) {
@@ -514,15 +552,18 @@ const save = async () => {
   }
   saving.value = true
   try {
-    if (f.id) await updateDiary(f.id, f)
-    else await createDiary(f)
+    const result = f.id ? await updateDiary(f.id, f) : await createDiary(f)
+    if (result?.success !== true) {
+      throw new Error(result?.message || '保存失败，请稍后重试')
+    }
     ElMessage.success('保存成功')
+    savedForm.value = JSON.stringify(form.value)
     drawer.value = false
     // 新记录排在最前，编辑则留在当前页
     if (!f.id) pageNum.value = 1
     await loadAll()
   } catch (e) {
-    ElMessage.error(e?.response?.data?.message || '保存失败')
+    ElMessage.error(e?.response?.data?.message || e?.message || '保存失败')
   } finally {
     saving.value = false
   }
@@ -618,6 +659,7 @@ watch(stats, async () => {
 })
 
 onMounted(async () => {
+  window.addEventListener('beforeunload', onBeforeUnload)
   window.addEventListener('resize', onResize)
   try {
     const opts = await getDiaryOptions()
@@ -629,6 +671,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('beforeunload', onBeforeUnload)
   window.removeEventListener('resize', onResize)
   trendChart?.dispose()
   trendChart = null
@@ -1305,6 +1348,8 @@ $line: rgba(64, 158, 255, 0.15);
   .form-body .field-row { grid-template-columns: 1fr; }
   .mood-grid { grid-template-columns: repeat(3, 1fr); }
 }
+
+.unrated-note { margin: 8px 0; font-size: 14px; line-height: 1.8; color: #727780; }
 
 
 

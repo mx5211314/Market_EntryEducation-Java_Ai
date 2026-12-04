@@ -2,10 +2,55 @@ app:
   data-init:
     enabled: false
 
+spring:
+  datasource:
+    url: ${MARKET_TEST_DB_URL:jdbc:h2:mem:market_education;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE;NON_KEYWORDS=USER}
+    driver-class-name: ${MARKET_TEST_DB_DRIVER:org.h2.Driver}
+    username: ${MARKET_TEST_DB_USERNAME:sa}
+    password: ${MARKET_TEST_DB_PASSWORD:}
+  sql:
+    init:
+      mode: ${MARKET_TEST_SQL_INIT:always}
+      schema-locations: classpath:schema-test.sql
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+
+jwt:
+  secret: test-only-secret-with-no-production-access
+  expiration: 3600000
+
 langchain4j:
   open-ai:
     chat-model:
       api-key: test-key
+      base-url: http://127.0.0.1:1/v1
+      stream-url: http://127.0.0.1:1/v1/chat/completions
+      model-name: test-chat
+      timeout: 1s
+      max-tokens: 128
+      temperature: 0.0
   dashscope:
     embedding-model:
       api-key: test-key
+      model-name: text-embedding-v3
+
+milvus:
+  host: 127.0.0.1
+  port: 1
+  collection-name: test_collection
+elasticsearch:
+  host: 127.0.0.1
+  port: 1
+  index-name: test_index
+rerank:
+  enabled: false
+wechat:
+  appid: test-app
+  secret: test-secret
+  redirect-uri: http://localhost/test-callback
+github:
+  client-id: test-client
+  client-secret: test-secret
+  redirect-uri: http://localhost/test-callback

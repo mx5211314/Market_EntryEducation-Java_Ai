@@ -5,6 +5,8 @@ import com.investedu.smartassistant.entity.RiskAssessment;
 import com.investedu.smartassistant.service.RiskAssessmentService;
 import com.investedu.smartassistant.util.AuthContext;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -32,17 +34,25 @@ public class RiskAssessmentController {
         Long userId = authContext.requireUserId();
         // 适当性办法要求投资者签署风险揭示书后才能出具评估结果
         if (!Boolean.TRUE.equals(body.get("agreed"))) {
-            throw new RuntimeException("请先阅读并确认《风险揭示书》");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请先阅读并确认《风险揭示书》");
         }
         List<Integer> answers = new ArrayList<>();
         Object raw = body.get("answers");
-        if (raw instanceof List<?> list) {
-            for (Object o : list) {
-                if (o instanceof Number n) answers.add(n.intValue());
-                else throw new RuntimeException("答案格式不正确");
-            }
+        if (!(raw instanceof List<?> list)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "答案必须为整数数组");
         }
-        return assessmentService.submit(userId, answers);
+        for (Object value : list) {
+            // JSON 小数、字符串及超出 int 范围的数字均拒绝，禁止截断或溢出后参与评分。
+            if (!(value instanceof Integer answer)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "答案必须为有效范围内的整数");
+            }
+            answers.add(answer);
+        }
+        try {
+            return assessmentService.submit(userId, answers);
+        } catch (IllegalArgumentException error) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, error.getMessage(), error);
+        }
     }
 
     @GetMapping("/history")

@@ -3,7 +3,7 @@
     <div class="left-section">
       <div class="content">
         <h2 class="title">智能投资助手</h2>
-        <p class="text">专业的AI投资顾问，为您智能分析市场，提供专业的投资建议和风险控制</p>
+        <p class="text">通过 AI 问答、知识学习与决策复盘，逐步建立理性的投资认知。</p>
         <div class="robot">
           <el-icon size="80" color="#409eff"><ChatDotRound /></el-icon>
         </div>
@@ -22,7 +22,8 @@ import { ChatDotRound } from '@element-plus/icons-vue'
 <style scoped lang="scss">
 .auth-layout {
   display: flex;
-  height: 100vh;
+  min-height: 100vh;
+  min-height: 100dvh;
 
   .left-section {
     display: flex;
@@ -47,7 +48,7 @@ import { ChatDotRound } from '@element-plus/icons-vue'
       }
 
       .text {
-        width: 500px;
+        width: min(500px, 90%);
         font-size: 20px;
         color: #fff;
         line-height: 1.6;
@@ -74,6 +75,22 @@ import { ChatDotRound } from '@element-plus/icons-vue'
     align-items: center;
     flex: 1;
     background-color: #fff;
+    min-width: 0;
+    padding: 32px 24px;
+    box-sizing: border-box;
+    :deep(.auth-panel) { width: 100%; max-width: 400px; box-sizing: border-box; }
+  }
+}
+@media (max-width: 900px) {
+  .auth-layout {
+    flex-direction: column;
+    .left-section {
+      flex: none; height: auto; padding: 24px 20px;
+      .content .title { font-size: 24px; margin-bottom: 8px; }
+      .content .text { width: auto; max-width: 420px; font-size: 14px; margin-bottom: 0; }
+      .robot { display: none; }
+    }
+    .right-section { align-items: flex-start; padding: 28px 24px; }
   }
 }
 </style>

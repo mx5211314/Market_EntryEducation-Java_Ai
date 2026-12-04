@@ -8,6 +8,12 @@
       <el-button text bg @click="router.push('/knowledge')">去知识库找文章</el-button>
     </div>
 
+    <div v-if="loadError" class="load-error" role="alert">
+      <p>{{ loadError.needsLogin ? '登录状态已失效' : '收藏加载失败' }}</p>
+      <span>{{ loadError.needsLogin ? '登录后即可继续查看收藏文章。' : favorites.length ? '已保留上次加载的收藏，请重新加载后再试。' : '请检查网络连接，然后重新加载。' }}</span>
+      <el-button v-if="loadError.needsLogin" type="primary" @click="loginToRead">去登录</el-button>
+      <el-button :loading="loading" @click="loadFavorites(requestedPage)">重新加载</el-button>
+    </div>
     <div class="fav-list" v-loading="loading">
       <div
         v-for="item in favorites"
@@ -29,7 +35,7 @@
         <el-button type="danger" size="small" text bg @click.stop="unfavorite(item)">取消收藏</el-button>
       </div>
 
-      <el-empty v-if="!loading && !favorites.length" description="还没有收藏，去知识库挑几篇看看" />
+      <el-empty v-if="!loading && !loadError && !favorites.length" description="还没有收藏，去知识库挑几篇看看" />
     </div>
 
     <div class="pager" v-if="total > pageSize">
@@ -44,40 +50,58 @@
   </div>
 </template>
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getFavoriteList, removeFavorite } from '@/api/frontend'
 
 const router = useRouter()
 const favorites = ref([])
-const loading = ref(false)
+const loading = ref(true)
+const loadError = ref(null)
+const requestedPage = ref(1)
+let favoriteRequest = 0
+
+const loginToRead = () => {
+  if (loadError.value?.needsLogin) {
+    for (const key of ['token', 'username', 'nickname', 'role', 'userInfo']) sessionStorage.removeItem(key)
+  }
+  sessionStorage.setItem('redirect', '/favorites')
+  router.push('/auth/login')
+}
 const pageNum = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
 
-const loadFavorites = async () => {
+const loadFavorites = async (targetPage = pageNum.value) => {
+  const requestId = ++favoriteRequest
+  requestedPage.value = targetPage
   loading.value = true
+  loadError.value = null
   try {
-    const page = await getFavoriteList({ pageNum: pageNum.value, pageSize: pageSize.value })
+    const page = await getFavoriteList({ pageNum: targetPage, pageSize: pageSize.value }, { silentError: true })
+    if (requestId !== favoriteRequest) return
+    // 取消收藏把当前页清空了就退一页
+    if (!page?.records?.length && targetPage > 1) {
+      return await loadFavorites(Math.min(targetPage - 1, Math.max(1, Math.ceil((page?.total || 0) / pageSize.value))))
+    }
     favorites.value = page?.records || []
     total.value = page?.total || 0
-    // 取消收藏把当前页清空了就退一页
-    if (!favorites.value.length && pageNum.value > 1) {
-      pageNum.value--
-      return loadFavorites()
-    }
+    pageNum.value = targetPage
   } catch (e) {
-    favorites.value = []
-    total.value = 0
+    if (requestId === favoriteRequest) {
+      const status = e.response?.status
+      loadError.value = {
+        needsLogin: status === 401 || (status === 403 && !sessionStorage.getItem('token')),
+      }
+    }
   } finally {
-    loading.value = false
+    if (requestId === favoriteRequest) loading.value = false
   }
 }
 
 const changePage = (p) => {
-  pageNum.value = p
-  loadFavorites()
+  return loadFavorites(p)
 }
 
 const unfavorite = async (item) => {
@@ -101,12 +125,19 @@ const goDetail = (item) => {
 
 const shortDate = (v) => (v ? String(v).replace('T', ' ').slice(0, 10) : '—')
 
-onMounted(loadFavorites)
+onMounted(() => { loadFavorites() })
+onBeforeUnmount(() => { favoriteRequest++ })
 </script>
 <style scoped lang="scss">
 .favorites-page {
   max-width: 860px;
   margin: 0 auto;
+}
+.load-error {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+  margin-bottom: 16px; padding: 16px; border: 1px solid #e6d5b2; border-radius: 12px; background: #fffaf0;
+  p { width: 100%; color: #805c20; font-weight: 600; }
+  span { flex: 1; min-width: 180px; font-size: 14px; line-height: 1.7; color: #606266; }
 }
 
 .page-head {

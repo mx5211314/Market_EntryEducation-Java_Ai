@@ -13,7 +13,7 @@ const ChatView = () => import('../views/ChatView.vue')
 const KnowledgeView = () => import('../views/KnowledgeView.vue')
 const ArticleDetailView = () => import('../views/ArticleDetailView.vue')
 const RiskAssessmentView = () => import('../views/RiskAssessmentView.vue')
-const SimTradeView = () => import('../views/SimTradeView.vue')
+const SimulationUnavailableView = () => import('../views/SimulationUnavailableView.vue')
 const DiaryView = () => import('../views/DiaryView.vue')
 const FavoritesView = () => import('../views/FavoritesView.vue')
 const ProfileView = () => import('../views/ProfileView.vue')
@@ -42,7 +42,7 @@ const routes = [
       { path: 'knowledge', component: KnowledgeView, meta: { title: '知识库', public: true } },
       { path: 'knowledge/:id', component: ArticleDetailView, meta: { title: '文章详情', public: true }, props: true },
       { path: 'assessment', component: RiskAssessmentView, meta: { title: '风险测评' } },
-      { path: 'simulation', component: SimTradeView, meta: { title: '模拟引导', requireAssessment: true } },
+      { path: 'simulation', component: SimulationUnavailableView, meta: { title: '模拟引导' } },
       { path: 'diary', component: DiaryView, meta: { title: '投资日记' } },
       { path: 'favorites', component: FavoritesView, meta: { title: '我的收藏' } },
       { path: 'profile', component: ProfileView, meta: { title: '个人中心' } },
@@ -74,7 +74,7 @@ router.beforeEach(async (to, from, next) => {
 
   // 登录相关页面
   if (to.path.startsWith('/auth')) {
-    if (token) {
+    if (token && !to.query.token && !to.query.error) {
       // 已登录用户访问登录页，跳转到对应角色的首页
       if (role === 'ADMIN') {
         next('/admin/dashboard')

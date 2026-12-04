@@ -4,7 +4,7 @@
     <div class="page-head">
       <div class="head-inner">
         <div class="head-title">
-          <h1>金融法规知识库</h1>
+          <h1>投资知识库</h1>
           <span class="subtitle">投资知识与交易规则</span>
         </div>
         <el-input
@@ -12,6 +12,7 @@
           placeholder="搜索标题、摘要或标签"
           clearable
           class="head-search"
+          aria-label="搜索知识库"
           :prefix-icon="Search"
           @keydown.enter="handleSearch"
           @clear="handleSearch" />
@@ -23,15 +24,20 @@
       <aside class="sidebar">
         <nav class="nav-group">
           <div class="group-label">分类</div>
-          <div
+          <button type="button"
             v-for="cat in categories"
             :key="cat"
             class="nav-item"
             :class="{ active: category === cat }"
+            :aria-pressed="category === cat"
             @click="selectCategory(cat)">
             {{ cat }}
-          </div>
+          </button>
         </nav>
+        <div v-if="categoriesError" class="sidebar-notice" role="status">
+          分类暂未加载，仍可搜索文章。
+          <button type="button" @click="loadCategories">重试</button>
+        </div>
 
         <div class="nav-group" v-if="recommendList.length">
           <div class="group-label">热门阅读</div>
@@ -45,32 +51,49 @@
             <span class="hot-title">{{ item.title }}</span>
           </div>
         </div>
+        <div v-if="recommendError" class="sidebar-notice">
+          热门阅读暂未加载。<button type="button" @click="loadRecommend">重试</button>
+        </div>
       </aside>
 
-      <main class="main">
+      <main class="main" :aria-busy="loading">
+        <details v-if="category === '全部' && !searchKeyword && !fromBias" class="beginner-guide" :open="guideOpen" @toggle="guideOpen = $event.currentTarget.open">
+          <summary>第一次来，不知道先读什么？<span>查看三步入门路线</span></summary>
+          <LearningPath v-if="guideOpen" />
+        </details>
         <!-- 从投资日记的偏差标签跳进来时说明来路，否则用户不知道搜索框里的词是哪来的 -->
         <div class="from-bar" v-if="fromBias">
           <el-icon><WarningFilled /></el-icon>
           <span>你的投资日记里出现过 <b>{{ fromBias }}</b>，这些内容讲的是相关主题</span>
           <span class="from-back" @click="router.push('/diary')">回到日记</span>
         </div>
-        <div class="list-toolbar">
+        <div class="list-toolbar" v-if="!loading && !loadError">
           <span class="result-count">
             共 <b>{{ total }}</b> 篇
             <template v-if="category !== '全部'"> · {{ category }}</template>
-            <template v-if="searchKeyword"> · 匹配「{{ searchKeyword }}」</template>
+            <template v-if="appliedKeyword"> · 匹配「{{ appliedKeyword }}」</template>
           </span>
-          <span class="clear-filter" v-if="category !== '全部' || searchKeyword" @click="resetFilter">
+          <button type="button" class="clear-filter" v-if="category !== '全部' || searchKeyword" @click="resetFilter">
             清除筛选
-          </span>
+          </button>
         </div>
         <!-- 文档列表：整段包在一张白卡里，行之间用 1px 分割线，比一堆独立卡片安静 -->
-        <div class="doc-list" v-if="articles.length">
-          <div
+        <div v-if="loading" class="loading-state" role="status" aria-live="polite">
+          <p>正在加载文章…</p>
+          <el-skeleton :rows="6" animated />
+        </div>
+        <el-empty v-else-if="loadError" :image-size="80"
+          :description="loadError.title" role="status" aria-live="polite">
+          <p class="state-description">{{ loadError.description }}</p>
+          <el-button v-if="loadError.needsLogin" type="primary" @click="loginToRead">去登录</el-button>
+          <el-button @click="reloadKnowledge">重新加载</el-button>
+        </el-empty>
+        <div class="doc-list" v-else-if="articles.length">
+          <router-link
             v-for="article in articles"
             :key="article.id"
             class="doc-row"
-            @click="goDetail(article.id)">
+            :to="'/knowledge/' + article.id">
             <div class="doc-main">
               <h3 class="doc-title" v-html="highlight(article.title)"></h3>
               <p class="doc-summary" v-html="highlight(article.summary || '暂无摘要，点击查看全文')"></p>
@@ -91,15 +114,17 @@
                 </template>
               </el-image>
             </div>
-          </div>
+          </router-link>
         </div>
 
         <el-empty
           v-else
           :image-size="100"
-          :description="emptyText" />
+          :description="emptyText">
+          <el-button v-if="category !== '全部' || appliedKeyword" @click="resetFilter">查看全部文章</el-button>
+        </el-empty>
 
-        <div class="pagination-wrapper" v-if="total > pageSize">
+        <div class="pagination-wrapper" v-if="!loading && !loadError && total > pageSize">
           <el-pagination
             background
             layout="prev, pager, next"
@@ -114,12 +139,14 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { getKnowledgeList, getArticleCategories } from '@/api/frontend'
 import { Search, View, WarningFilled } from '@element-plus/icons-vue'
+import LearningPath from '@/components/LearningPath.vue'
 
 const router = useRouter()
+const guideOpen = ref(router.currentRoute.value.query.guide === 'beginner')
 
 const articles = ref([])
 const recommendList = ref([])
@@ -130,52 +157,86 @@ const searchKeyword = ref('')
 const pageNum = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
+const loading = ref(true)
+const loadError = ref(null)
+const categoriesError = ref(false)
+const recommendError = ref(false)
+const appliedKeyword = ref('')
+let articleRequest = 0
 const emptyText = computed(() => {
-  if (fromBias.value) return `知识库里还没有讲「${searchKeyword.value}」的文章，可以先看看其他主题`
-  return searchKeyword.value ? '换个关键词试试' : '暂无文章'
+  if (fromBias.value) return `暂未找到「${appliedKeyword.value}」的相关文章，可以先看看其他主题`
+  return appliedKeyword.value || category.value !== '全部' ? '没有找到符合条件的文章，试试其他关键词或分类' : '暂无文章，稍后再来看看'
 })
+const loginToRead = () => {
+  if (loadError.value?.needsLogin) {
+    for (const key of ['token', 'username', 'nickname', 'role', 'userInfo']) sessionStorage.removeItem(key)
+  }
+  sessionStorage.setItem('redirect', router.currentRoute.value.fullPath || '/knowledge')
+  router.push('/auth/login')
+}
 
 // 分类来自数据库，后台新增分类前台立刻能筛
 const loadCategories = async () => {
+  categoriesError.value = false
   try {
-    const res = await getArticleCategories()
+    const res = await getArticleCategories({ silentError: true })
     categories.value = ['全部', ...(res || [])]
   } catch (e) {
+    categoriesError.value = true
     console.error('加载分类失败:', e)
   }
 }
 
 const loadArticles = async () => {
+  const requestId = ++articleRequest
+  loading.value = true
+  loadError.value = null
+  const keyword = searchKeyword.value.trim()
   try {
     const res = await getKnowledgeList({
       pageNum: pageNum.value,
       pageSize: pageSize.value,
       category: category.value !== '全部' ? category.value : undefined,
-      keyword: searchKeyword.value || undefined,
+      keyword: keyword || undefined,
       sortField: 'publishedAt',
       sortDirection: 'desc'
-    })
+    }, { silentError: true })
+    if (requestId !== articleRequest) return
+    appliedKeyword.value = keyword
     articles.value = res.records || []
     total.value = res.total || 0
   } catch (e) {
+    if (requestId !== articleRequest) return
+    const status = e.response?.status
+    const needsLogin = status === 401 || (status === 403 && !sessionStorage.getItem('token'))
+    loadError.value = {
+      needsLogin,
+      title: needsLogin ? '当前内容需要登录后查看' : status === 403 ? '暂时无法访问这些文章' : '文章加载失败',
+      description: needsLogin ? '登录后返回当前页面继续阅读。' : status === 403 ? '当前账号没有访问权限，可重新加载或联系管理员。' : '请检查网络连接，或稍后重新加载。'
+    }
     console.error('加载文章失败:', e)
+  } finally {
+    if (requestId === articleRequest) loading.value = false
   }
 }
 
 // 热门只放 5 条、标题单行，保证侧栏在 768p 的笔记本上也能一眼看全，不用滚
 const loadRecommend = async () => {
+  recommendError.value = false
   try {
     const res = await getKnowledgeList({
       pageNum: 1,
       pageSize: 5,
-      sortField: 'readCount',
+      sortField: 'publishedAt',
       sortDirection: 'desc'
-    })
+    }, { silentError: true })
     recommendList.value = res.records || []
   } catch (e) {
+    recommendError.value = true
     console.error('加载推荐失败:', e)
   }
 }
+const reloadKnowledge = () => Promise.all([loadArticles(), loadCategories(), loadRecommend()])
 
 const selectCategory = (cat) => {
   category.value = cat
@@ -218,7 +279,7 @@ const displayDate = (article) => formatDate(article.publishedAt || article.creat
 const highlight = (text) => {
   const raw = String(text ?? '')
   const escaped = raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  const kw = searchKeyword.value.trim()
+  const kw = appliedKeyword.value
   if (!kw) return escaped
   const safeKw = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   return escaped.replace(new RegExp(safeKw, 'gi'), (m) => `<mark>${m}</mark>`)
@@ -229,30 +290,25 @@ const formatNumber = (num) => {
   return num
 }
 
-watch(() => router.currentRoute.value.query.keyword, (val) => {
-  if (val) {
-    searchKeyword.value = String(val)
-    fromBias.value = String(router.currentRoute.value.query.bias || '')
-    handleSearch()
-  }
-})
-
-// 风险测评结果页的「推荐学习路径」带 category 跳过来，直接落到对应分类
-watch(() => router.currentRoute.value.query.category, (val) => {
-  if (val) selectCategory(val)
+// 路线、主题与浏览器前进后退共用同一套筛选，同一次导航只发一次列表请求。
+const readRouteFilters = () => {
+  const query = router.currentRoute.value.query
+  category.value = typeof query.category === 'string' && query.category ? query.category : '全部'
+  searchKeyword.value = typeof query.keyword === 'string' ? query.keyword : ''
+  fromBias.value = typeof query.bias === 'string' ? query.bias : ''
+  pageNum.value = 1
+  guideOpen.value = query.guide === 'beginner'
+}
+watch(() => [router.currentRoute.value.query.keyword, router.currentRoute.value.query.category, router.currentRoute.value.query.bias, router.currentRoute.value.query.guide], () => {
+  readRouteFilters()
+  loadArticles()
 })
 
 onMounted(() => {
-  // 之前只在 onMounted 读了 category：keyword 靠 watch，而 watch 在首次挂载不触发，
-  // 从日记跳过来时搜索词会被丢掉，所以这里一并读出来
-  const q = router.currentRoute.value.query
-  if (q.category) category.value = String(q.category)
-  if (q.keyword) searchKeyword.value = String(q.keyword)
-  if (q.bias) fromBias.value = String(q.bias)
-  loadCategories()
-  loadArticles()
-  loadRecommend()
+  readRouteFilters()
+  reloadKnowledge()
 })
+onBeforeUnmount(() => { articleRequest++ })
 </script>
 
 <style scoped lang="scss">
@@ -358,6 +414,10 @@ $line: rgba(64, 158, 255, 0.15);
 }
 
 .knowledge-container .sidebar {
+  .sidebar-notice {
+    margin-top: 14px; padding: 0 12px; font-size: 13px; line-height: 1.7; color: #727780;
+    button { border: 0; background: none; color: #337ecc; cursor: pointer; padding: 4px; }
+  }
   width: 190px;
   flex-shrink: 0;
   padding: 24px 0;
@@ -379,6 +439,7 @@ $line: rgba(64, 158, 255, 0.15);
   }
 
   .nav-item {
+    display: block; width: 100%; border: 0; background: transparent; text-align: left; font: inherit;
     padding: 8px 12px;
     border-radius: 10px;
     font-size: 14px;
@@ -440,6 +501,16 @@ $line: rgba(64, 158, 255, 0.15);
 }
 /* 唯一的滚动容器；文章少的时候这里不会出滚动条 */
 .knowledge-container .main {
+  .beginner-guide {
+    margin-bottom: 20px;
+    summary { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; min-height: 44px; padding: 10px 16px; box-sizing: border-box; border: 1px solid #dce5ed; border-radius: 10px; background: #f7f9fc; cursor: pointer; color: #46617a; font-size: 13px; line-height: 1.7; }
+    summary span { margin-left: auto; color: #246bb2; }
+    summary:focus-visible { outline: 2px solid #337ecc; outline-offset: 3px; }
+    &[open] summary { margin-bottom: 12px; }
+  }
+  .loading-state { padding: 24px; background: #fff; border-radius: 12px; }
+  .loading-state p { margin-bottom: 20px; color: #606266; font-size: 14px; }
+  .state-description { max-width: 360px; margin: 0 0 16px; color: #606266; font-size: 14px; line-height: 1.7; }
   flex: 1;
   min-width: 0;
   overflow-y: auto;
@@ -477,7 +548,7 @@ $line: rgba(64, 158, 255, 0.15);
     gap: 12px;
     margin-bottom: 14px;
     font-size: 13px;
-    color: #999;
+    color: #727780;
 
     .result-count b {
       color: $brand;
@@ -487,6 +558,7 @@ $line: rgba(64, 158, 255, 0.15);
     }
 
     .clear-filter {
+      border: 0; background: transparent; font: inherit; padding: 4px 0; min-height: 36px;
       color: $brand;
       cursor: pointer;
       flex-shrink: 0;
@@ -512,6 +584,8 @@ $line: rgba(64, 158, 255, 0.15);
   }
 }
 .knowledge-container .doc-row {
+  color: inherit;
+  &:focus-visible { outline: 2px solid #337ecc; outline-offset: -3px; }
   display: flex;
   align-items: flex-start;
   gap: 20px;
@@ -650,6 +724,7 @@ $line: rgba(64, 158, 255, 0.15);
         }
 
         .nav-item {
+          width: auto;
           flex-shrink: 0;
           background: rgba(64, 158, 255, 0.06);
         }

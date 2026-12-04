@@ -25,11 +25,13 @@ export const deleteArticle = (id) => request.delete(`/admin/article/${id}`)
 
 // 内容审核 - 投资日记
 export const getAdminDiaryList = (params) => request.get('/admin/diary/list', { params })
-export const auditDiary = (id, action, reason) => request.put(`/admin/diary/${id}/audit`, { action, reason })
+export const auditDiary = (id, action, reason, contentVersion) => request.put(`/admin/diary/${id}/audit`, { action, reason, contentVersion })
 
 // 内容审核 - 问答记录
 export const getAdminChatList = (params) => request.get('/admin/chat/list', { params })
-export const auditChatMessage = (id, action, reason) => request.put(`/admin/chat/${id}/audit`, { action, reason })
+export const auditChatMessage = (id, action, reason, contentVersion) => request.put(`/admin/chat/${id}/audit`, { action, reason, contentVersion })
+
+export const getContentAuditLogs = (params) => request.get('/admin/content-audit/logs', { params })
 
 // 内容审核 - 模拟组合
 export const getAdminSimList = (params) => request.get('/admin/sim/list', { params })

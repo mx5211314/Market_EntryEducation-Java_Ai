@@ -40,7 +40,9 @@ public class ArticleController {
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String sortField,
             @RequestParam(required = false) String sortDirection) {
-        Page<Article> page = articleService.listPublished(pageNum, pageSize, category, keyword, sortField, sortDirection);
+        if (pageNum < 1) throw new IllegalArgumentException("页码必须大于零");
+        Page<Article> page = articleService.listPublished(pageNum, Math.min(Math.max(pageSize, 1), 100),
+                category, keyword, sortField, sortDirection);
         markReadFlags(page.getRecords());
         return page;
     }
@@ -61,6 +63,7 @@ public class ArticleController {
 
     @GetMapping("/user/article/{id}")
     public Article getDetail(@PathVariable Long id) {
+        if (id == null || id <= 0) throw new IllegalArgumentException("文章编号无效");
         Article article = articleService.getById(id);
         if (article == null || article.getStatus() != 1) {
             throw new RuntimeException("文章不存在或未发布");
@@ -97,18 +100,20 @@ public class ArticleController {
     }
 
     @PutMapping("/admin/article/{id}/status")
-    public Map<String, String> updateStatus(@PathVariable Long id,
+    public Map<String, Object> updateStatus(@PathVariable Long id,
                                             @RequestBody Map<String, Integer> body) {
         authContext.requireAdmin();
-        articleService.updateStatus(id, body.get("status"));
-        return Map.of("message", "状态更新成功");
+        boolean synced = articleService.updateStatus(id, body.get("status"));
+        return Map.of("indexSynced", synced, "message", synced ? "状态更新成功"
+                : "文章状态已更新，知识库索引同步失败，请重建索引");
     }
 
     @DeleteMapping("/admin/article/{id}")
-    public Map<String, String> delete(@PathVariable Long id) {
+    public Map<String, Object> delete(@PathVariable Long id) {
         authContext.requireAdmin();
-        articleService.deleteArticle(id);
-        return Map.of("message", "删除成功");
+        boolean synced = articleService.deleteArticle(id);
+        return Map.of("indexSynced", synced, "message", synced ? "删除成功"
+                : "文章已删除，知识库索引清理失败，可按文章编号重试清理");
     }
 
     @GetMapping("/admin/article/list")

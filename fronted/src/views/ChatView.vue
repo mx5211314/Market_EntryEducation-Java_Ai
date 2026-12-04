@@ -1,6 +1,8 @@
 <template>
     <div class="consultation-container">
-        <div class="sidebar">
+        <button v-if="sessionPanelOpen" type="button" class="session-backdrop" aria-label="关闭会话列表" @click="sessionPanelOpen = false"></button>
+        <aside id="chat-sessions" class="sidebar" :class="{ 'is-open': sessionPanelOpen }" aria-label="历史会话"
+            @keydown.esc="sessionPanelOpen = false">
             <!-- AI 助手信息 -->
             <div class="ai-assistant-info">
                 <div class="breathing-circle">
@@ -9,10 +11,11 @@
                 <h3 class="assistant-name">入市教育 AI 助手</h3>
                 <div class="online-status">
                     <div class="status-dot"></div>
-                    在线服务中
+                    投资知识与法规学习
                 </div>
             </div>
 
+            <button type="button" class="session-close" @click="sessionPanelOpen = false">关闭会话列表</button>
             <!-- 会话列表：单行标题，时间信息交给分组标题承担 -->
             <div class="session-panel">
                 <button class="new-chat" @click="createNewSession">
@@ -33,10 +36,10 @@
                         <div
                             v-for="session in group.items"
                             :key="session.sessionId || session.id"
-                            class="session-item"
+                            class="session-item" tabindex="0" role="button"
                             :class="{ active: currentSession?.sessionId === session.sessionId }"
                             :title="session.title || '新对话'"
-                            @click="switchSession(session)">
+                            @click="switchSession(session)" @keydown.enter.self="switchSession(session)" @keydown.space.prevent.self="switchSession(session)">
                             <span class="session-title">{{ session.title || '新对话' }}</span>
                             <el-dropdown
                                 trigger="click"
@@ -60,18 +63,22 @@
                     </div>
                 </div>
             </div>
-        </div>
+        </aside>
 
         <!-- 主聊天区域 -->
         <div class="chat-main">
             <div class="chat-header">
                 <div class="header-left">
+                    <button type="button" class="session-toggle" aria-label="打开会话列表" aria-controls="chat-sessions"
+                        :aria-expanded="sessionPanelOpen" @click="sessionPanelOpen = !sessionPanelOpen">
+                        <el-icon :size="20"><Menu /></el-icon>
+                    </button>
                     <div class="chat-avatar">
                         <el-icon size="18"><Connection /></el-icon>
                     </div>
                     <div class="chat-info">
                         <h2>入市教育 AI 助手</h2>
-                        <p>您的金融法规智能助手</p>
+                        <p>投资基础与法规学习 · AI 内容请核验</p>
                     </div>
                 </div>
                 <!-- 情绪分析收成一枚 chip：不占消息区高度，点开才看细节 -->
@@ -86,58 +93,81 @@
                 </div>
             </div>
 
-            <div class="chat-messages" ref="messagesContainer">
+            <div class="chat-messages" ref="messagesContainer" :aria-busy="isLoadingMessages">
                 <div class="messages-inner">
+                    <p v-if="isLoadingMessages" class="conversation-status" role="status">正在加载历史消息…</p>
+                    <el-button v-if="hasMoreMessages" class="history-button" text
+                        :loading="isLoadingOlder" :disabled="isAiTyping || isLoadingMessages" @click="loadOlderMessages">
+                        加载更早的消息
+                    </el-button>
                     <div v-for="msg in messages" :key="msg.id" class="message-row" :class="msg.role">
                         <div v-if="msg.role === 'assistant'" class="msg-avatar">
                             <el-icon size="16"><Connection /></el-icon>
                         </div>
 
                         <div class="msg-body">
-                            <!-- 只在还没有任何内容时显示等待点，有内容就实时渲染，这样流式输出看得见 -->
+                            <!-- 校验完成前显示等待状态，收到通过校验的正文后再渲染。 -->
                             <div v-if="msg.role === 'assistant' && !msg.content" class="typing-indicator">
                                 <span></span><span></span><span></span>
                             </div>
                             <div v-else class="msg-content">
-                                <MarkdownRenderer :content="msg.content" :on-color-bg="msg.role === 'user'" />
+                                <MarkdownRenderer :content="msg.content" :color-bg="msg.role === 'user'" />
+                            </div>
+
+                            <div v-if="msg.sources?.length" class="msg-sources">
+                                <span>检索参考来源（不代表回答已独立核验）：</span>
+                                <span v-for="(source, index) in msg.sources" :key="index">
+                                    <router-link v-if="source.url" :to="source.url">{{ source.title || source.source }}</router-link>
+                                    <span v-else>{{ source.title || source.source }}</span>
+                                    <span v-if="index < msg.sources.length - 1"> · </span>
+                                </span>
                             </div>
 
                             <div class="msg-actions" v-if="msg.content">
-                                <span class="act-btn" @click="copyMessage(msg.content)">
+                                <button type="button" class="act-btn" aria-label="复制消息" @click="copyMessage(msg.content)">
                                     <el-icon><DocumentCopy /></el-icon>
                                     复制
-                                </span>
+                                </button>
                             </div>
                         </div>
                     </div>
                 </div>
             </div>
 
+            <div v-if="showStarters" class="starter-prompts" aria-label="试试这些问题">
+                <p>可以从这些问题开始</p>
+                <button v-for="prompt in starterPrompts" :key="prompt" type="button" @click="useStarter(prompt)">
+                    {{ prompt }} <el-icon><ArrowRight /></el-icon>
+                </button>
+            </div>
             <!-- 输入区：大圆角容器 + 底部操作行，提示语放在框下方 -->
             <div class="chat-input-wrapper">
                 <div class="input-box">
                     <textarea
+                        ref="inputElement" aria-label="输入你的问题"
                         v-model="inputText"
                         :style="{ height: inputHeight + 'px' }"
                         placeholder="给 AI 发送消息，Enter 发送，Shift + Enter 换行"
-                        :disabled="isAiTyping"
+                        :disabled="isAiTyping || isLoadingMessages"
                         @keydown="handleKeyDown"
                         @input="handleInput"
                         rows="1"
                         maxlength="5000" />
                     <div class="input-actions">
+                        <span v-if="replyStatus" class="reply-status" role="status" aria-live="polite">{{ replyStatus }}</span>
                         <span class="input-count" v-if="inputText.length">{{ inputText.length }} / 5000</span>
-                        <button class="send-btn" :disabled="!inputText.trim() || isAiTyping" @click="sendMessage">
+                        <button v-if="isAiTyping" type="button" class="stop-btn" @click="stopReply">停止等待</button>
+                        <button v-else type="button" class="send-btn" aria-label="发送消息" :disabled="!inputText.trim() || isLoadingMessages" @click="sendMessage">
                             <el-icon size="16"><Promotion /></el-icon>
                         </button>
                     </div>
                 </div>
-                <div class="input-hint">AI 可能会犯错，请核实重要信息</div>
+                <div class="input-hint">AI 回答仅作学习辅助，检索来源不等于事实核验；重要信息请核对监管机构或正式文件。</div>
             </div>
         </div>
 
         <!-- 分析详情抽屉：从右侧滑出，不挤压消息流 -->
-        <el-drawer v-model="emotionDrawer" title="本轮对话分析" size="340px" append-to-body>
+        <el-drawer v-model="emotionDrawer" title="本轮对话分析" size="min(340px, 100vw)" append-to-body>
             <div class="emotion-detail">
                 <div class="detail-head">
                     <span class="head-emoji">{{ emotionIcon }}</span>
@@ -181,13 +211,13 @@
 </template>
 
 <script setup>
-import { ref, onMounted, nextTick, computed } from 'vue'
+import { ref, onMounted, onUnmounted, nextTick, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import axios from 'axios'
-import { ArrowRight, Connection, Plus, Promotion, Checked, Search, MoreFilled, EditPen, Delete, DocumentCopy } from '@element-plus/icons-vue'
-import { startSession, getSessionList, deleteSession, renameSession, getSessionDetail, sendMessageStream, getSessionEmotion } from '@/api/frontend'
+import { ArrowRight, Connection, Plus, Promotion, Checked, Search, MoreFilled, EditPen, Delete, DocumentCopy, Menu } from '@element-plus/icons-vue'
+import { startSession, getSessionList, deleteSession, renameSession, getSessionDetail, sendMessageStream, getSessionEmotion, analyzeSession } from '@/api/frontend'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
+import { createChatStreamParser } from '@/utils/chatStream'
 
 const route = useRoute()
 
@@ -196,14 +226,32 @@ const currentSession = ref(null)
 const messages = ref([])
 const inputText = ref('')
 const isAiTyping = ref(false)
+const isLoadingMessages = ref(false)
+const isLoadingOlder = ref(false)
+const hasMoreMessages = ref(false)
+const nextBeforeId = ref(null)
 const messagesContainer = ref(null)
 const emotionDrawer = ref(false)
 const sessionKeyword = ref('')
 const inputHeight = ref(24) // textarea 单行高度，随输入增长
+const inputElement = ref(null)
+const sessionPanelOpen = ref(false)
+const replyStatus = ref('')
+const starterPrompts = ['股票和基金有什么区别？', '风险测评结果应该怎么看？', '怎样写一份投资决策记录？']
 
 const WELCOME_MSG = '您好！我是您的入市教育智慧助手，很高兴为您提供金融法规相关的服务。请告诉我，您想了解什么内容？'
+const showStarters = computed(() => !isLoadingMessages.value && !isAiTyping.value &&
+    (!messages.value.length || (messages.value.length === 1 && messages.value[0].content === WELCOME_MSG)))
+const useStarter = async (prompt) => {
+    inputText.value = prompt
+    await nextTick()
+    if (inputElement.value) {
+        inputElement.value.focus()
+        handleInput({ target: inputElement.value })
+    }
+}
 
-const currentEmotion = ref({
+const emptyEmotion = () => ({
   primaryEmotion: '',
   emotionScore: 50,
   isNegative: false,
@@ -212,6 +260,27 @@ const currentEmotion = ref({
   suggestion: '',
   improvementSuggestions: []
 })
+const currentEmotion = ref(emptyEmotion())
+
+let sessionRevision = 0
+let sessionListRevision = 0
+let activeStream = null
+const isCurrentSession = (sessionId, revision) =>
+  revision === sessionRevision && currentSession.value?.sessionId === sessionId
+
+const invalidateSessionRequests = () => {
+  sessionRevision++
+  activeStream?.abort()
+  activeStream = null
+  isAiTyping.value = false
+  replyStatus.value = ''
+  isLoadingMessages.value = false
+  isLoadingOlder.value = false
+  hasMoreMessages.value = false
+  nextBeforeId.value = null
+  currentEmotion.value = emptyEmotion()
+  emotionDrawer.value = false
+}
 
 const emotionIcon = computed(() => {
   const score = currentEmotion.value.emotionScore
@@ -234,10 +303,10 @@ const getRiskLevelText = (level) => {
   return texts[level] || '正常'
 }
 
-const loadSessionEmotion = async (sessionId) => {
+const loadSessionEmotion = async (sessionId, revision = sessionRevision) => {
   try {
     const res = await getSessionEmotion(sessionId)
-    currentEmotion.value = res || {}
+    if (isCurrentSession(sessionId, revision)) currentEmotion.value = res || emptyEmotion()
   } catch (error) {
     console.error('加载情绪分析失败:', error)
   }
@@ -272,8 +341,11 @@ const groupedSessions = computed(() => {
 })
 
 const loadSessions = async () => {
+    const revision = sessionRevision
+    const listRevision = ++sessionListRevision
     try {
         const res = await getSessionList()
+        if (revision !== sessionRevision || listRevision !== sessionListRevision) return
         sessions.value = res || []
         if (sessions.value.length > 0 && !currentSession.value) {
             switchSession(sessions.value[0])
@@ -281,12 +353,15 @@ const loadSessions = async () => {
             createNewSession()
         }
     } catch (error) {
+        if (revision !== sessionRevision || listRevision !== sessionListRevision) return
         console.error('加载会话失败:', error)
         createNewSession()
     }
 }
 
 const createNewSession = () => {
+    sessionPanelOpen.value = false
+    invalidateSessionRequests()
     currentSession.value = {
         sessionId: `temp_${Date.now()}`,
         status: 'TEMP',
@@ -302,23 +377,27 @@ const createNewSession = () => {
 }
 
 const switchSession = async (session) => {
+  sessionPanelOpen.value = false
   if (!session || !session.sessionId) return
   if (currentSession.value?.sessionId === session.sessionId) return
 
-  isAiTyping.value = false
+  invalidateSessionRequests()
+  const revision = sessionRevision
   currentSession.value = session
+  messages.value = []
+  isLoadingMessages.value = true
 
   try {
     const res = await getSessionDetail(session.sessionId)
-    messages.value = (res || []).map(msg => ({
-      id: msg.id || Math.random(),
-      role: msg.role || (msg.senderType === 1 ? 'user' : 'assistant'),
-      content: msg.content,
-      createdAt: msg.createdAt || msg.createAt
-    }))
+    if (!isCurrentSession(session.sessionId, revision)) return
+    const page = historyPage(res)
+    messages.value = page.records.map(normalizeMessage)
+    hasMoreMessages.value = page.hasMore
+    nextBeforeId.value = page.nextBeforeId
     await nextTick()
-    scrollToBottom()
+    if (isCurrentSession(session.sessionId, revision)) scrollToBottom()
   } catch (error) {
+    if (!isCurrentSession(session.sessionId, revision)) return
     console.error('加载消息失败:', error)
     messages.value = [{
       id: Date.now(),
@@ -326,9 +405,49 @@ const switchSession = async (session) => {
       content: WELCOME_MSG,
       createdAt: new Date()
     }]
+  } finally {
+    if (isCurrentSession(session.sessionId, revision)) isLoadingMessages.value = false
   }
-  if (session.sessionId && !session.sessionId.startsWith('temp_')) {
-    loadSessionEmotion(session.sessionId).catch(e => console.error('情绪加载失败:', e))
+  if (isCurrentSession(session.sessionId, revision) && !session.sessionId.startsWith('temp_')) {
+    loadSessionEmotion(session.sessionId, revision)
+  }
+}
+
+const normalizeMessage = msg => ({
+  id: msg.id || Math.random(),
+  role: msg.role || (msg.senderType === 1 ? 'user' : 'assistant'),
+  content: msg.content,
+  sources: parseSources(msg.sources),
+  createdAt: msg.createdAt || msg.createAt
+})
+
+const historyPage = response => Array.isArray(response)
+  ? { records: response, hasMore: false, nextBeforeId: null }
+  : { records: response?.records || [], hasMore: !!response?.hasMore, nextBeforeId: response?.nextBeforeId ?? null }
+
+const loadOlderMessages = async () => {
+  if (!hasMoreMessages.value || !nextBeforeId.value || isLoadingOlder.value || isLoadingMessages.value || isAiTyping.value) return
+  const sessionId = currentSession.value?.sessionId
+  const revision = sessionRevision
+  const container = messagesContainer.value
+  const previousHeight = container?.scrollHeight || 0
+  const previousTop = container?.scrollTop || 0
+  isLoadingOlder.value = true
+  try {
+    const response = await getSessionDetail(sessionId, { beforeId: nextBeforeId.value })
+    if (!isCurrentSession(sessionId, revision)) return
+    const page = historyPage(response)
+    const existing = new Set(messages.value.map(msg => msg.id))
+    messages.value = [...page.records.map(normalizeMessage).filter(msg => !existing.has(msg.id)), ...messages.value]
+    hasMoreMessages.value = page.hasMore
+    nextBeforeId.value = page.nextBeforeId
+    await nextTick()
+    if (isCurrentSession(sessionId, revision) && container)
+      container.scrollTop = previousTop + container.scrollHeight - previousHeight
+  } catch (error) {
+    if (isCurrentSession(sessionId, revision)) ElMessage.error('加载历史消息失败，请重试')
+  } finally {
+    if (isCurrentSession(sessionId, revision)) isLoadingOlder.value = false
   }
 }
 
@@ -401,24 +520,69 @@ const copyMessage = async (text) => {
 
 // 列表刷新后要把 currentSession 换成列表里的同一个对象，否则重命名等操作改不到同一份数据
 const refreshSessions = async () => {
+    const revision = sessionRevision
+    const listRevision = ++sessionListRevision
     try {
         const res = await getSessionList()
+        if (revision !== sessionRevision || listRevision !== sessionListRevision) return
         sessions.value = res || []
         const currentId = currentSession.value?.sessionId
         const hit = sessions.value.find(s => s.sessionId === currentId)
         if (hit) {
             currentSession.value = hit
         } else if (sessions.value.length && currentId && !currentId.startsWith('temp_')) {
-            currentSession.value = sessions.value[0]
+            await switchSession(sessions.value[0])
         }
     } catch (e) {
+        if (revision !== sessionRevision || listRevision !== sessionListRevision) return
         console.error('加载会话列表失败:', e)
     }
 }
 
-const sendMessage = async () => {
-    if (!inputText.value.trim() || isAiTyping.value) return
+const parseSources = (raw) => {
+    try {
+        const sources = typeof raw === 'string' ? JSON.parse(raw) : raw
+        return Array.isArray(sources) ? sources : []
+    } catch {
+        return []
+    }
+}
 
+const stopReply = () => {
+    if (!isAiTyping.value) return
+    // 中止本次读取并废弃迟到响应；服务端不一定同时停止计算。
+    sessionRevision++
+    activeStream?.abort()
+    activeStream = null
+    isAiTyping.value = false
+    const lastMessage = messages.value.at(-1)
+    if (lastMessage?.role === 'assistant' && !lastMessage.content) {
+        lastMessage.content = '已停止等待本次回复。'
+        lastMessage.sources = []
+    }
+    replyStatus.value = '已停止等待，服务端可能仍在处理。'
+}
+
+const restoreDraft = async (text) => {
+    inputText.value = text
+    await nextTick()
+    if (inputElement.value) {
+        handleInput({ target: inputElement.value })
+        inputElement.value.focus()
+    } else {
+        inputHeight.value = Math.min(180, Math.max(24, text.split('\n').length * 24))
+    }
+}
+
+const sendMessage = async () => {
+    if (!inputText.value.trim() || isAiTyping.value || isLoadingMessages.value) return
+
+    const revision = sessionRevision
+    let sessionId = currentSession.value?.sessionId
+    const controller = new AbortController()
+    activeStream = controller
+    isAiTyping.value = true
+    replyStatus.value = currentSession.value?.status === 'TEMP' ? '正在创建会话…' : '正在等待回复…'
     const userMessage = inputText.value.trim()
     inputText.value = ''
     inputHeight.value = 24 // 重置高度
@@ -430,6 +594,7 @@ const sendMessage = async () => {
         createdAt: new Date()
     })
     await nextTick()
+    if (!isCurrentSession(sessionId, revision)) return
     scrollToBottom()
 
     if (currentSession.value?.status === 'TEMP') {
@@ -445,94 +610,124 @@ const sendMessage = async () => {
                 createdAt: res.createdAt || new Date(),
                 updatedAt: res.updatedAt || new Date()
             }
-            currentSession.value = created
             // 立刻插到列表最前面：等流式回答结束再刷新的话，回答失败就永远看不到这个会话
             sessions.value = [created, ...sessions.value.filter(s => s.sessionId !== created.sessionId)]
+            if (!isCurrentSession(sessionId, revision)) return
+            currentSession.value = created
+            sessionId = created.sessionId
         } catch (error) {
+            if (!isCurrentSession(sessionId, revision)) return
+            isAiTyping.value = false
             console.error('创建会话失败:', error)
+            if (activeStream === controller) activeStream = null
+            replyStatus.value = '会话创建失败，请重试。'
+            await restoreDraft(userMessage)
             ElMessage.error('创建会话失败')
             return
         }
     }
 
-    isAiTyping.value = true
+    replyStatus.value = '正在等待回复…'
 
     const aiMessage = {
         id: Date.now() + 1,
         role: 'assistant',
         content: '',
+        sources: [],
         createdAt: new Date()
     }
     messages.value.push(aiMessage)
     await nextTick()
-    scrollToBottom()
 
     try {
+        if (!isCurrentSession(sessionId, revision)) return
+        scrollToBottom()
         const response = await sendMessageStream({
-            sessionId: currentSession.value?.sessionId || '',
+            sessionId,
             message: userMessage
-        })
+        }, { signal: controller.signal })
+        if (!isCurrentSession(sessionId, revision)) {
+            await response.body?.cancel()
+            return
+        }
         if (!response.ok) throw new Error('HTTP ' + response.status)
+        if (!response.body) throw new Error('当前浏览器无法读取流式回复，请重试')
+        const contentType = response.headers?.get?.('content-type') || ''
+        if (contentType && !contentType.toLowerCase().includes('text/event-stream')) {
+            throw new Error('服务端未返回流式回复，请稍后重试')
+        }
 
         const reader = response.body.getReader()
         const decoder = new TextDecoder('utf-8')
-        // 中文是多字节，一个汉字可能被拆到两个 chunk 里；必须 stream:true 解码并缓存未完成的行
-        let buffer = ''
-
-        const consume = async (chunk) => {
-            buffer += chunk
-            const lines = buffer.split('\n')
-            buffer = lines.pop() ?? ''
-            for (const line of lines) {
-                if (!line.startsWith('data:')) continue
-                const data = line.slice(5).replace(/^ /, '')
-                if (!data) continue
-                let piece = data
-                try {
-                    const parsed = JSON.parse(data)
-                    piece = parsed.content ?? ''
-                } catch {
-                    // 后端直接推纯文本，解析失败就按原文追加
-                }
-                if (piece) {
-                    aiMessage.content += piece
-                    await nextTick()
-                    scrollToBottom()
-                }
+        let receivedDone = false
+        let streamError = ''
+        const parser = createChatStreamParser(({ event, data }) => {
+            if (!isCurrentSession(sessionId, revision)) return
+            let parsed
+            try { parsed = JSON.parse(data) } catch { parsed = { content: data } }
+            if (event === 'sources') {
+                replyStatus.value = '已收到参考来源，正在等待正文…'
+                aiMessage.sources = parseSources(parsed)
+            } else if (event === 'error') {
+                streamError = parsed.message || '回复生成失败，请重试'
+            } else if (event === 'done') {
+                receivedDone = true
+            } else if (event === 'message' && parsed.content) {
+                replyStatus.value = '正在接收已校验的回复…'
+                aiMessage.content += parsed.content
             }
+        })
+        try {
+            while (true) {
+                const { done, value } = await reader.read()
+                if (!isCurrentSession(sessionId, revision)) {
+                    await reader.cancel()
+                    return
+                }
+                if (done) break
+                parser.push(decoder.decode(value, { stream: true }))
+                await nextTick()
+                if (isCurrentSession(sessionId, revision)) scrollToBottom()
+            }
+            parser.push(decoder.decode())
+            parser.finish()
+        } finally {
+            reader.releaseLock()
         }
-
-        while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-            await consume(decoder.decode(value, { stream: true }))
-        }
-        await consume(decoder.decode() + '\n')
+        if (streamError) throw new Error(streamError)
+        if (!receivedDone) throw new Error('回复连接中断，请重试')
 
         isAiTyping.value = false
         if (!aiMessage.content) aiMessage.content = '抱歉，本次没有收到回复，请重试。'
     } catch (error) {
+        if (!isCurrentSession(sessionId, revision) || controller.signal.aborted) return
         console.error('发送消息失败:', error)
-        aiMessage.content = aiMessage.content || '抱歉，回复失败，请重试。'
+        aiMessage.content = error?.message || '抱歉，回复失败，请重试。'
+        // 先恢复输入能力，等 DOM 更新后才能将焦点还给草稿。
+        isAiTyping.value = false
+        await restoreDraft(userMessage)
         ElMessage.error('发送消息失败')
     } finally {
+        if (activeStream === controller) activeStream = null
+        if (!isCurrentSession(sessionId, revision)) return
         isAiTyping.value = false
+        replyStatus.value = ''
         // 无论回答成功与否都刷新列表，让侧栏标题和排序跟上后端
         await refreshSessions()
 
-        const sid = currentSession.value?.sessionId
-        if (sid && !sid.startsWith('temp_')) {
+        if (isCurrentSession(sessionId, revision) && !controller.signal.aborted && !sessionId.startsWith('temp_')) {
             try {
-                await axios.post('/api/chat/analyze-session', { sessionId: sid })
+                await analyzeSession(sessionId)
             } catch (e) {
                 console.error('情绪分析失败:', e)
             }
-            loadSessionEmotion(sid)
+            if (isCurrentSession(sessionId, revision)) loadSessionEmotion(sessionId, revision)
         }
     }
 }
 
 const handleKeyDown = (e) => {
+    if (e.isComposing || e.keyCode === 229) return
     if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault()
         sendMessage()
@@ -554,11 +749,16 @@ onMounted(() => {
         nextTick(() => { inputHeight.value = 72 })
     }
 })
+
+onUnmounted(invalidateSessionRequests)
 </script>
 
 <style scoped lang="scss">
 .consultation-container {
     height: calc(100vh - 60px);
+    height: calc(100dvh - 60px);
+    position: relative;
+    min-width: 0;
     display: flex;
     overflow: hidden;
 
@@ -754,6 +954,7 @@ onMounted(() => {
 
     /* ===== 主聊天区域 ===== */
     .chat-main {
+        min-width: 0;
         flex: 1;
         display: flex;
         flex-direction: column;
@@ -779,7 +980,7 @@ onMounted(() => {
                 .chat-avatar {
                     width: 32px;
                     height: 32px;
-                    background: #409eff;
+                    background: #245f9e;
                     border-radius: 50%;
                     display: flex;
                     align-items: center;
@@ -840,6 +1041,7 @@ onMounted(() => {
 
         /* ===== 消息区：内容居中限宽，长文不会横跨整个宽屏 ===== */
         .chat-messages {
+            min-height: 0;
             flex: 1;
             overflow-y: auto;
             background: #ffffff;
@@ -866,11 +1068,11 @@ onMounted(() => {
                 .msg-body { max-width: 78%; }
 
                 .msg-content {
-                    background: #409eff;
+                    background: #245f9e;
                     color: #fff;
                     padding: 10px 14px;
                     border-radius: 14px 14px 4px 14px;
-                    box-shadow: 0 4px 12px rgba(64, 158, 255, 0.22);
+                    box-shadow: 0 4px 12px rgba(36, 95, 158, 0.24);
                 }
 
                 .msg-actions { justify-content: flex-end; }
@@ -908,6 +1110,15 @@ onMounted(() => {
                 }
             }
 
+            .msg-sources {
+                margin-top: 8px;
+                font-size: 12px;
+                line-height: 1.7;
+                color: #727c88;
+                a { color: #337ecc; text-decoration: none; }
+                a:hover { text-decoration: underline; }
+            }
+
             /* 复制按钮平时不显示，避免消息流里挂一排灰色小字 */
             .msg-actions {
                 display: flex;
@@ -920,15 +1131,23 @@ onMounted(() => {
                     display: inline-flex;
                     align-items: center;
                     gap: 4px;
+                    min-height: 32px;
+                    padding: 4px 6px;
+                    border: 0;
+                    border-radius: 4px;
+                    background: transparent;
+                    font-family: inherit;
                     font-size: 12px;
-                    color: #999;
+                    color: #64748b;
                     cursor: pointer;
 
                     &:hover { color: #409eff; }
+                    &:focus-visible { outline: 2px solid #245f9e; outline-offset: 2px; }
                 }
             }
 
-            &:hover .msg-actions { opacity: 1; }
+            &:hover .msg-actions,
+            &:focus-within .msg-actions { opacity: 1; }
 
             .typing-indicator {
                 display: flex;
@@ -973,12 +1192,13 @@ onMounted(() => {
             .input-hint {
                 text-align: center;
                 font-size: 11px;
-                color: #c0c4cc;
+                color: #727780;
                 padding-top: 8px;
             }
         }
         .chat-input-wrapper .input-box {
             textarea {
+                box-sizing: border-box;
                 display: block;
                 width: 100%;
                 border: none;
@@ -995,7 +1215,7 @@ onMounted(() => {
 
                 &:disabled { opacity: 0.6; cursor: not-allowed; }
 
-                &::placeholder { color: #c0c4cc; }
+                &::placeholder { color: #7b818a; }
             }
 
             .input-actions {
@@ -1055,6 +1275,51 @@ onMounted(() => {
 @keyframes typing {
     0%, 60%, 100% { transform: translateY(0); }
     30% { transform: translateY(-6px); }
+}
+
+.session-toggle, .session-close, .session-backdrop { display: none; }
+.conversation-status { font-size: 14px; color: #606266; }
+.starter-prompts {
+    width: 100%; max-width: 860px; margin: 0 auto; padding: 12px 20px; box-sizing: border-box;
+    max-height: 32%; overflow-y: auto; flex-shrink: 0;
+    p { font-size: 13px; color: #727780; margin: 0 0 8px; }
+    button {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        width: 100%; min-height: 42px; padding: 8px 12px; margin-top: 6px;
+        border: 1px solid #e4e7ed; border-radius: 10px; background: #fff;
+        color: #505763; text-align: left; font: inherit; font-size: 14px; cursor: pointer;
+        &:hover { color: #337ecc; border-color: #a0cfff; background: #f5f9ff; }
+    }
+}
+.consultation-container .chat-main .chat-input-wrapper .input-box .input-actions {
+    .reply-status { flex: 1; min-width: 0; font-size: 12px; line-height: 1.5; color: #606266; }
+    .stop-btn {
+        flex-shrink: 0; min-height: 36px; padding: 6px 12px; border: 1px solid #cdd2da;
+        border-radius: 8px; background: #fff; color: #303133; cursor: pointer;
+    }
+}
+@media (max-width: 900px) {
+    .consultation-container {
+        .session-toggle {
+            display: inline-flex; align-items: center; justify-content: center;
+            width: 40px; height: 40px; border: 0; border-radius: 8px; background: #edf3fa; color: #337ecc;
+        }
+        .session-backdrop { display: block; position: absolute; inset: 0; z-index: 15; border: 0; background: #18233366; }
+        .sidebar {
+            display: none; position: absolute; inset: 0 auto 0 0; width: min(300px, 86%); z-index: 16;
+            &.is-open { display: flex; }
+            .session-close { display: block; min-height: 40px; border: 0; background: #fff; color: #337ecc; cursor: pointer; }
+            .session-panel .session-list .session-item { min-height: 44px; .ops-btn { opacity: 1; } }
+        }
+        .chat-main .chat-header { padding: 10px 12px; flex-wrap: wrap; gap: 8px; }
+        .chat-main .chat-messages .messages-inner { padding: 20px 14px 8px; }
+        .chat-main .chat-messages .message-row .msg-actions { opacity: 1; }
+        .chat-main .chat-input-wrapper { padding: 8px 12px max(12px, env(safe-area-inset-bottom)); }
+    }
+    .starter-prompts { padding: 8px 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .consultation-container *, .consultation-container *::before, .consultation-container *::after { animation: none !important; transition: none !important; }
 }
 
 /* ===== 分析抽屉 ===== */

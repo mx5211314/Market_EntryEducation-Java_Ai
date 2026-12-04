@@ -41,7 +41,7 @@ public class AuthController {
         // 直接验证用户名密码
         User user = userService.login(username, password);
 
-        String token = jwtUtil.generateToken(user.getUsername());
+        String token = jwtUtil.generateToken(user.getId(), user.getUsername());
 
         Map<String, Object> response = new HashMap<>();
         response.put("token", token);

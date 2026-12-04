@@ -39,12 +39,19 @@ public class ChatSessionController {
         return sessionService.listSessions(authContext.requireUserId());
     }
 
-    // 获取指定会话的全部消息
+    // 保留旧接口的数据结构，最多返回最近 100 条；完整历史通过游标分页读取。
     @GetMapping("/{sessionId}/messages")
     public List<ChatMessage> listMessages(@PathVariable String sessionId) {
         // 之前只按 sessionId 查消息，换个 id 就能翻别人的对话
         sessionService.requireOwned(authContext.requireUserId(), sessionId);
-        return messageService.listMessages(sessionId);
+        return messageService.page(sessionId, null, 100).records();
+    }
+
+    @GetMapping("/{sessionId}/messages/page")
+    public ChatMessageService.MessagePage messagePage(@PathVariable String sessionId,
+            @RequestParam(required = false) Long beforeId, @RequestParam(defaultValue = "50") int pageSize) {
+        sessionService.requireOwned(authContext.requireUserId(), sessionId);
+        return messageService.page(sessionId, beforeId, pageSize);
     }
 
     // 删除会话（同时删除消息）

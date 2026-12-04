@@ -1,8 +1,12 @@
 package com.investedu.smartassistant.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.investedu.smartassistant.entity.ChatMessage;
 import com.investedu.smartassistant.entity.ChatSession;
+import com.investedu.smartassistant.mapper.ChatMessageMapper;
 import com.investedu.smartassistant.mapper.ChatSessionMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -12,9 +16,11 @@ import java.util.UUID;
 public class ChatSessionService {
 
     private final ChatSessionMapper sessionMapper;
+    private final ChatMessageMapper messageMapper;
 
-    public ChatSessionService(ChatSessionMapper sessionMapper) {
+    public ChatSessionService(ChatSessionMapper sessionMapper, ChatMessageMapper messageMapper) {
         this.sessionMapper = sessionMapper;
+        this.messageMapper = messageMapper;
     }
 
     public ChatSession createSession(Long userId, String title) {
@@ -36,14 +42,18 @@ public class ChatSessionService {
     public ChatSession requireOwned(Long userId, String sessionId) {
         ChatSession session = sessionMapper.findByUserIdAndSessionId(userId, sessionId);
         if (session == null) {
-            throw new RuntimeException("会话不存在");
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.NOT_FOUND, "会话不存在");
         }
         return session;
     }
 
+    @Transactional
     public void deleteSession(Long userId, String sessionId) {
-        ChatSession session = sessionMapper.findByUserIdAndSessionId(userId, sessionId);
+        ChatSession session = sessionMapper.lockByUserIdAndSessionId(userId, sessionId);
         if (session != null) {
+            messageMapper.delete(new QueryWrapper<ChatMessage>()
+                    .eq("session_id", sessionId).eq("user_id", userId));
             sessionMapper.deleteById(session.getId());
         }
     }
@@ -60,10 +70,8 @@ public class ChatSessionService {
     }
 
     public void touchSession(Long userId, String sessionId) {
-        ChatSession session = sessionMapper.findByUserIdAndSessionId(userId, sessionId);
-        if (session != null) {
-            session.setUpdatedAt(LocalDateTime.now());
-            sessionMapper.updateById(session);
-        }
+        ChatSession session = requireOwned(userId, sessionId);
+        session.setUpdatedAt(LocalDateTime.now());
+        sessionMapper.updateById(session);
     }
 }

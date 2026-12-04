@@ -165,12 +165,13 @@ public class RiskAssessmentService {
         List<AssessmentQuestion> questions = listActiveQuestions();
         if (questions.isEmpty()) throw new RuntimeException("题库为空，请联系管理员");
         if (answers == null || answers.size() != questions.size()) {
-            throw new RuntimeException("答案数量与题目不匹配");
+            throw new IllegalArgumentException("答案数量与题目不匹配");
         }
 
         int total = 0;
         int maxTotal = 0;
         for (int i = 0; i < questions.size(); i++) {
+            if (answers.get(i) == null) throw new IllegalArgumentException("答案不能为空");
             total += scoreForQuestion(questions.get(i), answers.get(i));
             maxTotal += maxScoreForQuestion(questions.get(i));
         }
@@ -299,7 +300,7 @@ public class RiskAssessmentService {
         result.put("dimensions", dimensions == null ? List.of() : dimensions);
         result.put("reportNo", reportNo == null ? "" : reportNo);
         result.put("expiresAt", expiresAt == null ? null : expiresAt.toString());
-        result.put("expired", expiresAt != null && expiresAt.isBefore(LocalDateTime.now()));
+        result.put("expired", expiresAt == null || !expiresAt.isAfter(LocalDateTime.now()));
         return result;
     }
 
@@ -311,8 +312,19 @@ public class RiskAssessmentService {
 
     public RiskAssessment getLatest(Long userId) {
         QueryWrapper<RiskAssessment> wrapper = new QueryWrapper<>();
-        wrapper.eq("user_id", userId).orderByDesc("created_at").last("limit 1");
+        wrapper.eq("user_id", userId).orderByDesc("created_at", "id").last("limit 1");
         return assessmentMapper.selectOne(wrapper);
+    }
+
+    /** 最新记录失效后要求重新测评，不回退使用更早的结果。 */
+    public RiskAssessment getLatestValid(Long userId) {
+        RiskAssessment latest = getLatest(userId);
+        if (latest == null || latest.getExpiresAt() == null
+                || !latest.getExpiresAt().isAfter(LocalDateTime.now())
+                || LEVELS.stream().noneMatch(level -> level.name.equals(latest.getLevel()))) {
+            return null;
+        }
+        return latest;
     }
 
     private List<AssessmentQuestion> listActiveQuestions() {
@@ -331,7 +343,7 @@ public class RiskAssessmentService {
             }
         }
         // 静默给个兜底分会让伪造的答案也能入库，这里直接拒绝
-        throw new RuntimeException("第 " + question.getSortOrder() + " 题的答案不在选项范围内");
+        throw new IllegalArgumentException("第 " + question.getSortOrder() + " 题的答案不在选项范围内");
     }
 
     private int maxScoreForQuestion(AssessmentQuestion question) {
