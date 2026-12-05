@@ -72,7 +72,7 @@ try {
   assert.equal(fixture.body.title, '本地验收知识片段', '请先启动 LocalAcceptanceApplication，禁止连接业务环境')
   await check('未登录请求在真实 HTTP 安全过滤器处被拒绝', async () => {
     const result = await jsonRequest('/api/chat/stream', { body: { message: '你好' } })
-    assert.equal(result.status, 403)
+    assert.equal(result.status, 401)
     return { status: result.status }
   })
   await check('注册、登录、JWT 查询当前账号通过前端代理', async () => {
@@ -148,6 +148,32 @@ try {
     assert.equal(reply.status, 404)
     assert.equal((await messages(id)).length, 0)
     return { historyStatus: history.status, streamStatus: reply.status, savedMessages: 0 }
+  })
+  await check('聊天模式明确为本地测试，用量和额度统计仅管理员可见', async () => {
+    assert.equal((await jsonRequest('/api/chat/status')).status, 401)
+    const mode = await jsonRequest('/api/chat/status', { token: owner.token })
+    assert.equal(mode.status, 200)
+    assert.equal(mode.body.mode, 'LOCAL_TEST')
+    assert.match(mode.body.description, /不消耗百炼额度/)
+    assert.equal('models' in mode.body, false)
+    assert.equal((await jsonRequest('/api/admin/model/status', { token: owner.token })).status, 403)
+    const login = await jsonRequest('/api/auth/login', { body: { username: 'local_acceptance_admin', password: 'LocalAdminTest2026!' } })
+    assert.equal(login.status, 200)
+    const status = await jsonRequest('/api/admin/model/status', { token: login.body.token })
+    assert.equal(status.status, 200)
+    assert.equal(status.body.quota.status, 'NOT_CONNECTED')
+    assert.equal(status.body.quota.remainingTokens, null)
+    assert.equal(status.body.quota.balance, null)
+    const chat = status.body.models.find(model => model.kind === 'CHAT')
+    assert.equal(chat.state, 'LOCAL_TEST')
+    assert.ok(chat.calls > 0)
+    assert.ok(chat.failed > 0)
+    assert.equal(chat.totalTokens, null)
+    assert.equal(chat.inFlight, 0)
+    assert.equal(status.body.models.find(model => model.kind === 'EMBEDDING').totalTokens, null)
+    const refreshed = await jsonRequest('/api/admin/model/status', { token: login.body.token })
+    assert.equal(refreshed.body.models[0].calls, chat.calls)
+    return { mode: mode.body.mode, chatCalls: chat.calls, failedCalls: chat.failed, quota: 'NOT_CONNECTED' }
   })
   report.passed = true
 } catch (error) {

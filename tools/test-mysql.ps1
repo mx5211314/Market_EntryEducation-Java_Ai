@@ -22,7 +22,8 @@ try {
     $taskCreated = $true
     $taskReady = $false
     for ($taskAttempt = 0; $taskAttempt -lt 60; $taskAttempt++) {
-        & docker exec $taskContainer mysqladmin ping --silent 2>$null | Out-Null
+        # 初始化阶段的临时 mysqld 只提供 socket；等待最终 TCP 服务。
+        & docker exec $taskContainer mysql '--host=127.0.0.1' -uroot -e 'SELECT 1' 2>$null | Out-Null
         if ($LASTEXITCODE -eq 0) { $taskReady = $true; break }
         Start-Sleep -Seconds 1
     }
@@ -42,7 +43,8 @@ try {
             else { $MavenPath = Get-ChildItem -LiteralPath (Join-Path $env:USERPROFILE '.m2/wrapper/dists') -Filter mvn.cmd -Recurse -File | Select-Object -First 1 -ExpandProperty FullName }
         }
         if (!$MavenPath -or !(Test-Path -LiteralPath $MavenPath)) { throw '请通过 -MavenPath 指定 Maven' }
-        if (!(Test-Path -LiteralPath (Join-Path $JdkPath 'bin/java.exe'))) { throw '请通过 -JdkPath 指定 JDK 21' }
+        $taskJavaName = if ($IsWindows) { 'bin/java.exe' } else { 'bin/java' }
+        if (!(Test-Path -LiteralPath (Join-Path $JdkPath $taskJavaName))) { throw '请通过 -JdkPath 指定 JDK 21' }
         $taskPort = (& docker port $taskContainer '3306/tcp').Trim().Split(':')[-1]
         $env:MARKET_TEST_DB_URL = 'jdbc:mysql://127.0.0.1:' + $taskPort + '/market_fresh?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=utf8'
         $env:MARKET_TEST_DB_DRIVER = 'com.mysql.cj.jdbc.Driver'
@@ -50,7 +52,7 @@ try {
         $env:MARKET_TEST_DB_PASSWORD = ''
         $env:MARKET_TEST_SQL_INIT = 'never'
         $env:JAVA_HOME = $JdkPath
-        $env:Path = (Join-Path $JdkPath 'bin') + ';' + $taskEnvironment['Path']
+        $env:Path = (Join-Path $JdkPath 'bin') + [IO.Path]::PathSeparator + $taskEnvironment['Path']
         Push-Location (Join-Path $taskRoot 'smart-assistant')
         try {
             & $MavenPath -B -ntp test *> target/mysql-functional-improvements.log

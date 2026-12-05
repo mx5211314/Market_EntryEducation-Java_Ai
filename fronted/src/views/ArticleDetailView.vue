@@ -1,32 +1,27 @@
 <template>
-  <div class="article-detail-container">
+  <div ref="articleRoot" class="article-detail-container">
     <!-- 细头部：跟知识库列表页同一条白底导航条，不再用大渐变 banner -->
     <div class="page-head">
       <div class="head-inner">
-        <div class="back-btn" @click="router.back()">
+        <button type="button" class="back-btn" @click="goBack">
           <el-icon><ArrowLeft /></el-icon>
           <span>返回</span>
-        </div>
+        </button>
         <span class="head-sep">/</span>
-        <span class="head-crumb" @click="router.push('/knowledge')">投资知识库</span>
+        <router-link class="head-crumb" to="/knowledge">投资知识库</router-link>
         <span class="head-sep" v-if="article.category">/</span>
         <span class="head-current" v-if="article.category">{{ article.category }}</span>
+        <span v-if="article.id" class="reading-time">约 {{ readingMinutes }} 分钟 · 阅读进度 {{ Math.round(readingProgress) }}%</span>
+      </div>
+      <div v-if="article.id && !loading" class="reading-progress" role="progressbar" aria-label="文章阅读进度" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.round(readingProgress)">
+        <span :style="{ width: readingProgress + '%' }"></span>
       </div>
     </div>
 
-    <div v-if="loading" class="loading-state" role="status">
-      <el-icon class="is-loading" :size="32"><Loading /></el-icon>
-      <p>正在加载文章…</p>
-    </div>
-    <div v-else-if="loadError" class="loading-state error-state" role="alert">
-      <h2>{{ loadError.title }}</h2>
-      <p>{{ loadError.description }}</p>
-      <div class="state-actions">
-        <el-button v-if="loadError.needsLogin" type="primary" @click="loginToRead">去登录</el-button>
-        <el-button v-if="loadError.retryable" :type="loadError.needsLogin ? 'default' : 'primary'" @click="loadArticle()">重新加载</el-button>
-        <el-button @click="router.push('/knowledge')">返回知识库</el-button>
-      </div>
-    </div>
+    <AsyncPageState v-if="loading" type="loading" title="正在加载文章" description="文章正文和阅读信息即将显示。" />
+    <AsyncPageState v-else-if="loadError" type="error" :title="loadError.title" :description="loadError.description"
+      :action-label="loadError.retryable ? '重新加载' : ''" :secondary-label="loadError.needsLogin ? '去登录' : '返回知识库'"
+      @action="loadArticle()" @secondary="loadError.needsLogin ? loginToRead() : router.push('/knowledge')" />
     <div class="content" v-else-if="article.id">
       <!-- 文章信息卡片 -->
       <div class="article-card">
@@ -44,6 +39,8 @@
           <span>{{ article.author || '管理员' }}</span>
           <span class="dot">·</span>
           <span>{{ formatNumber(article.readCount || 0) }} 次阅读</span>
+          <span class="dot">·</span>
+          <span>约 {{ readingMinutes }} 分钟</span>
           <template v-if="article.updatedAt">
             <span class="dot">·</span>
             <span>更新于 {{ formatUpdateTime(article.updatedAt) }}</span>
@@ -58,7 +55,7 @@
       </div>
 
       <!-- 正文内容 -->
-      <div class="article-card content-card">
+      <div ref="articleBody" class="article-card content-card">
         <!-- 后台用 wangEditor 存的是 HTML，SQL 里灌的种子文章是 Markdown，两种都要能渲染 -->
         <div v-if="isHtmlContent" class="content-wrapper" v-html="safeContent"></div>
         <MarkdownRenderer v-else class="content-wrapper" :content="article.content" />
@@ -105,11 +102,11 @@
           相关推荐
         </div>
         <div class="recommend-grid">
-          <div
+          <router-link
             v-for="item in recommendList"
             :key="item.id"
             class="recommend-card"
-            @click="goToArticle(item.id)">
+            :to="'/knowledge/' + item.id">
             <div class="rec-cover" v-if="item.coverImage">
               <el-image :src="item.coverImage" fit="cover" lazy />
             </div>
@@ -123,7 +120,7 @@
                 </span>
               </div>
             </div>
-          </div>
+          </router-link>
         </div>
       </div>
     </div>
@@ -132,7 +129,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onBeforeUnmount, onMounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -141,9 +138,10 @@ import {
 } from '@/api/frontend';
 import DOMPurify from 'dompurify'
 import MarkdownRenderer from '@/components/MarkdownRenderer.vue'
+import AsyncPageState from '@/components/AsyncPageState.vue'
 import {
   ArrowLeft, View, Star, List, Share,
-  Loading, InfoFilled, PriceTag, TrendCharts
+  InfoFilled, PriceTag, TrendCharts
 } from '@element-plus/icons-vue'
 
 const route = useRoute()
@@ -155,8 +153,33 @@ const recommendList = ref([])
 const loading = ref(true)
 const loadError = ref(null)
 const favoriteBusy = ref(false)
+const articleRoot = ref(null)
+const articleBody = ref(null)
+const readingProgress = ref(0)
+let readingScrollContainer = null
+let readingResizeObserver = null
+const readingMinutes = computed(() => {
+  const plainText = String(article.value.content || '').replace(/<[^>]*>/g, ' ').replace(/[#*_>{}\[\]()-]/g, ' ').trim()
+  return Math.max(1, Math.ceil(plainText.length / 450))
+})
+const updateReadingProgress = () => {
+  if (!articleBody.value || loading.value || loadError.value) { readingProgress.value = 0; return }
+  const container = readingScrollContainer === window ? null : readingScrollContainer
+  const viewportTop = container?.getBoundingClientRect().top || 0
+  const viewportHeight = container?.clientHeight || window.innerHeight
+  const headerHeight = articleRoot.value?.querySelector('.page-head')?.offsetHeight || 0
+  const body = articleBody.value.getBoundingClientRect()
+  const range = body.height - Math.max(1, viewportHeight - headerHeight)
+  const progress = range > 0 ? (viewportTop + headerHeight - body.top) / range * 100
+    : body.bottom <= viewportTop + viewportHeight ? 100 : 0
+  readingProgress.value = Math.max(0, Math.min(100, progress))
+}
 let articleRequest = 0
 const isCurrentArticle = requestId => requestId === articleRequest
+const goBack = () => {
+  if (window.history.state?.back) router.back()
+  else router.push('/knowledge')
+}
 
 const loginToRead = () => {
   if (loadError.value?.needsLogin) {
@@ -273,7 +296,30 @@ const loadRecommend = async (category, articleId, requestId) => {
 
 // 等路由提交后再读取新 ID，前进、后退与相关推荐共用同一加载入口。
 watch(() => route.params.id, id => { loadArticle(id) }, { immediate: true })
-onBeforeUnmount(() => { articleRequest++ })
+watch([article, loading], async () => {
+  await nextTick()
+  readingResizeObserver?.disconnect()
+  if (articleBody.value) readingResizeObserver?.observe(articleBody.value)
+  updateReadingProgress()
+}, { flush: 'post' })
+onMounted(() => {
+  readingScrollContainer = articleRoot.value?.closest('.el-main') || window
+  readingScrollContainer.addEventListener('scroll', updateReadingProgress, { passive: true })
+  articleRoot.value?.addEventListener('load', updateReadingProgress, true)
+  window.addEventListener('resize', updateReadingProgress, { passive: true })
+  if (typeof ResizeObserver !== 'undefined') {
+    readingResizeObserver = new ResizeObserver(updateReadingProgress)
+    if (articleBody.value) readingResizeObserver.observe(articleBody.value)
+  }
+  updateReadingProgress()
+})
+onBeforeUnmount(() => {
+  articleRequest++
+  readingScrollContainer?.removeEventListener('scroll', updateReadingProgress)
+  articleRoot.value?.removeEventListener('load', updateReadingProgress, true)
+  window.removeEventListener('resize', updateReadingProgress)
+  readingResizeObserver?.disconnect()
+})
 
 // 分享文章
 const handleShare = () => {
@@ -309,29 +355,17 @@ const formatNumber = (num) => {
 
 <style scoped lang="scss">
 /* 配色与首页、知识库列表页统一 */
-$brand: #409eff;
+$brand: #337ecc;
 $green: #67c23a;
 $orange: #e6a23c;
-$line: rgba(64, 158, 255, 0.15);
+$line: #dfe6ed;
 
 .article-detail-container {
   position: relative;
   min-height: calc(100vh - 60px);
-  background: #fff;
+  background: var(--surface-page);
   padding-bottom: 56px;
 
-  &::before {
-    content: '';
-    position: fixed;
-    inset: 60px 0 0;
-    background-image:
-      linear-gradient(rgba(64, 158, 255, 0.05) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(64, 158, 255, 0.05) 1px, transparent 1px);
-    background-size: 72px 72px;
-    mask-image: radial-gradient(ellipse 90% 80% at 50% 30%, #000 30%, transparent 80%);
-    pointer-events: none;
-    z-index: 0;
-  }
 }
 /* 面包屑式细头部 */
 .article-detail-container .page-head {
@@ -349,12 +383,18 @@ $line: rgba(64, 158, 255, 0.15);
     padding: 14px 24px;
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 10px;
     font-size: 13px;
     color: #999;
   }
 
   .back-btn {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    min-height: 44px;
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -367,6 +407,9 @@ $line: rgba(64, 158, 255, 0.15);
   }
 
   .head-crumb {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
     color: #666;
     cursor: pointer;
 
@@ -383,6 +426,9 @@ $line: rgba(64, 158, 255, 0.15);
     color: #ddd;
   }
 }
+.article-detail-container .reading-progress { position: absolute; inset: auto 0 0; height: 2px; overflow: hidden; }
+.article-detail-container .reading-progress span { display: block; height: 100%; background: $brand; transition: width 0.12s linear; }
+.reading-time { margin-left: auto; color: var(--ink-muted); font-size: 12px; line-height: 1.7; white-space: nowrap; }
 /* 正文宽度收到 860，中文长行更好读 */
 .article-detail-container .content {
   position: relative;
@@ -392,11 +438,10 @@ $line: rgba(64, 158, 255, 0.15);
   padding: 0 24px;
 
   .article-card {
-    background: rgba(255, 255, 255, 0.9);
-    border: 1px solid rgba(64, 158, 255, 0.12);
-    border-radius: 20px;
-    padding: 28px 32px;
-    box-shadow: 0 10px 30px rgba(64, 158, 255, 0.08);
+    background: #fff;
+    border: 1px solid var(--surface-border);
+    border-radius: 16px;
+    padding: 36px 48px;
     margin-bottom: 20px;
   }
 
@@ -429,7 +474,8 @@ $line: rgba(64, 158, 255, 0.15);
     font-weight: 800;
     color: #333;
     margin: 0 0 14px;
-    line-height: 1.35;
+    line-height: 1.45;
+    letter-spacing: .01em;
   }
 
   /* 作者、日期、阅读数串成一行灰字，不再各占一个图标块 */
@@ -495,12 +541,16 @@ $line: rgba(64, 158, 255, 0.15);
   }
 }
 .article-detail-container .content-card {
-  padding: 32px 36px;
+  padding: 32px 0;
 
   .content-wrapper {
-    font-size: 16px;
-    color: #444;
-    line-height: 1.9;
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 0 24px;
+    font-size: 17px;
+    color: #344256;
+    line-height: 1.95;
+    overflow-wrap: anywhere;
 
     :deep(h1) {
       font-size: 26px;
@@ -527,7 +577,7 @@ $line: rgba(64, 158, 255, 0.15);
     }
 
     :deep(p) {
-      margin: 0 0 18px;
+      margin: 0 0 1.3em;
     }
 
     :deep(strong) {
@@ -594,6 +644,9 @@ $line: rgba(64, 158, 255, 0.15);
       text-decoration: underline;
     }
   }
+  :deep(ul > li) { list-style: disc; }
+  :deep(ol > li) { list-style: decimal; }
+  :deep(table) { display: block; max-width: 100%; overflow-x: auto; }
 }
 .article-detail-container .content {
   .action-buttons {
@@ -603,6 +656,8 @@ $line: rgba(64, 158, 255, 0.15);
     flex-wrap: wrap;
 
     .el-button {
+      margin-left: 0;
+      min-height: 44px;
       display: flex;
       align-items: center;
       gap: 6px;
@@ -636,19 +691,17 @@ $line: rgba(64, 158, 255, 0.15);
   }
 }
 .article-detail-container .recommend-card {
-  background: rgba(255, 255, 255, 0.9);
-  border: 1px solid rgba(64, 158, 255, 0.12);
+  background: #fff;
+  border: 1px solid var(--surface-border);
   border-radius: 14px;
   overflow: hidden;
-  box-shadow: 0 6px 20px rgba(64, 158, 255, 0.06);
   cursor: pointer;
-  transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.4s ease;
+  transition: border-color 0.2s ease;
   display: flex;
   flex-direction: column;
 
   &:hover {
-    transform: translateY(-6px);
-    box-shadow: 0 18px 40px rgba(64, 158, 255, 0.14);
+    border-color: $brand;
 
     h4 {
       color: $brand;
@@ -720,6 +773,7 @@ $line: rgba(64, 158, 255, 0.15);
   .state-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 24px; }
   .state-actions .el-button { margin-left: 0; }
 }
+.back-btn:focus-visible, .head-crumb:focus-visible, .recommend-card:focus-visible { outline: 2px solid var(--primary-hover); outline-offset: 3px; }
 
 @keyframes rotating {
   to { transform: rotate(360deg); }
@@ -734,9 +788,13 @@ $line: rgba(64, 158, 255, 0.15);
     .content {
       padding: 0 16px;
 
+      .content-card { padding: 24px 0; }
+
       .article-card {
         padding: 20px;
       }
+
+      .article-card.content-card { padding: 20px 0; }
 
       .article-title {
         font-size: 23px;
@@ -756,7 +814,9 @@ $line: rgba(64, 158, 255, 0.15);
       padding: 20px;
 
       .content-wrapper {
-        font-size: 15px;
+        font-size: 16px;
+        line-height: 1.85;
+        padding: 0 20px;
 
         :deep(h1) { font-size: 21px; }
         :deep(h2) { font-size: 19px; }
@@ -764,5 +824,8 @@ $line: rgba(64, 158, 255, 0.15);
       }
     }
   }
+}
+@media (prefers-reduced-motion: reduce) {
+  .article-detail-container .reading-progress span { transition: none; }
 }
 </style>

@@ -1,6 +1,5 @@
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
-import router from '@/router'
 
 // 创建axios实例
 const service = axios.create({
@@ -71,13 +70,7 @@ service.interceptors.response.use(
       sessionStorage.removeItem('userInfo')
       window.location.href = '/auth/login'
     } else if (status === 403 && !error.config?.silentError) {
-      ElMessage.error('没有权限访问或登录已过期，请重新登录')
-      sessionStorage.removeItem('token')
-      sessionStorage.removeItem('username')
-      sessionStorage.removeItem('nickname')
-      sessionStorage.removeItem('role')
-      sessionStorage.removeItem('userInfo')
-      window.location.href = '/auth/login'
+      ElMessage.error(backendMsg || '没有权限执行此操作')
     } else if (!error.config?.silentError) {
       ElMessage.error(backendMsg || error.message || '网络错误')
     }

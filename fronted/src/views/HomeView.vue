@@ -13,11 +13,15 @@
           <p class="access-note"><el-icon aria-hidden="true"><Reading /></el-icon> 知识库开放阅读，无需登录</p>
           <div v-if="isLoggedIn" class="personal-links" aria-label="个人学习入口">
             <router-link to="/assessment">风险测评 <b :class="{ 'status-warning': suitability.needsAssessment }">{{ riskStatus }}</b></router-link>
-            <router-link to="/diary">投资日记 <b>{{ mine.total ? mine.disciplineScore : '尚无记录' }}</b></router-link>
+            <router-link to="/diary">投资日记 <b>{{ mineLoaded ? (mine.total ? mine.disciplineScore : '尚无记录') : personalLoading ? '加载中' : '暂不可用' }}</b></router-link>
             <router-link to="/diary" v-if="mine.pendingCount">待回顾 <b class="status-warning">{{ mine.pendingCount }} 条</b></router-link>
             <router-link to="/favorites">我的收藏 <el-icon aria-hidden="true"><ArrowRight /></el-icon></router-link>
           </div>
-          <router-link v-if="isLoggedIn" :to="nextStep.path" class="personal-next">接下来：{{ nextStep.text }} <el-icon aria-hidden="true"><ArrowRight /></el-icon></router-link>
+          <AsyncPageState v-if="isLoggedIn && personalLoading" compact class="personal-state" type="loading"
+            title="正在加载个人学习进度" description="您可以继续浏览知识库。" />
+          <AsyncPageState v-else-if="isLoggedIn && personalError" compact class="personal-state" type="error"
+            title="学习进度暂时无法更新" :description="personalError" action-label="重新加载" @action="loadMine" />
+          <router-link v-if="isLoggedIn && mineLoaded && !personalLoading && !personalError" :to="nextStep.path" class="personal-next">接下来：{{ nextStep.text }} <el-icon aria-hidden="true"><ArrowRight /></el-icon></router-link>
         </div>
         <LearningPath @start-change="startDestination = $event" />
       </section>
@@ -62,17 +66,24 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { ArrowRight, Reading, ChatDotRound, DataAnalysis, EditPen, Coin, Warning, Document, Lock } from '@element-plus/icons-vue'
 import { getDiaryStats } from '@/api/frontend'
 import { useSuitabilityStore } from '@/stores/suitability'
 import LearningPath from '@/components/LearningPath.vue'
+import AsyncPageState from '@/components/AsyncPageState.vue'
 
 const suitability = useSuitabilityStore()
 const isLoggedIn = ref(!!sessionStorage.getItem('token'))
 const mine = ref({ disciplineScore: 0, pendingCount: 0, total: 0, weekTrades: 0 })
+const mineLoaded = ref(false)
+const personalLoading = ref(false)
+const personalError = ref('')
+const assessmentError = ref(false)
+let personalRequest = 0
 const riskStatus = computed(() => {
-  if (suitability.loading && !suitability.exists) return '检查中'
+  if ((personalLoading.value || suitability.loading) && !suitability.exists) return '检查中'
+  if (assessmentError.value && !suitability.exists) return '暂不可用'
   if (!suitability.exists) return '未测评'
   if (suitability.expired) return '已过期'
   return suitability.levelCode || '已完成'
@@ -86,18 +97,30 @@ const nextStep = computed(() => {
 })
 const startDestination = ref({ path: '/knowledge', query: { guide: 'beginner' } })
 const loadMine = async () => {
+  if (personalLoading.value) return
   isLoggedIn.value = !!sessionStorage.getItem('token')
   if (!isLoggedIn.value) return
-  try { await suitability.load() } catch { /* 进度暂时不可用，不阻断入门学习。 */ }
-  try {
-    const result = await getDiaryStats()
+  const requestId = ++personalRequest
+  personalLoading.value = true
+  const [assessmentResult, diaryResult] = await Promise.allSettled([suitability.load(), getDiaryStats()])
+  if (requestId !== personalRequest) return
+  assessmentError.value = assessmentResult.status === 'rejected'
+  if (diaryResult.status === 'fulfilled' && diaryResult.value) {
+    const result = diaryResult.value
     mine.value = {
       disciplineScore: result?.disciplineScore || 0,
       pendingCount: result?.pendingCount || 0,
       total: result?.total || 0,
       weekTrades: result?.weekTrades || 0
     }
-  } catch { /* 进度暂时不可用，不阻断入门学习。 */ }
+    mineLoaded.value = true
+  }
+  const unavailable = [
+    assessmentError.value ? '风险测评' : '',
+    diaryResult.status === 'rejected' || !diaryResult.value ? '日记进度' : ''
+  ].filter(Boolean)
+  personalError.value = unavailable.length ? unavailable.join('、') + '暂时无法更新，请重试。已加载的信息仍保留。' : ''
+  personalLoading.value = false
 }
 const topics = [
   { title: '基金是什么？', description: '了解基金的基础概念', keyword: '基金', icon: Coin },
@@ -106,11 +129,12 @@ const topics = [
   { title: '如何识别投资骗局？', description: '了解防范诈骗的知识', keyword: '诈骗', icon: Lock }
 ]
 onMounted(loadMine)
+onBeforeUnmount(() => { personalRequest++ })
 </script>
 
 <style scoped>
-.home { min-height: calc(100dvh - 60px); background: #f8fafc; color: #243247; }
-.home-inner { max-width: 1120px; padding: 56px 32px 0; margin: 0 auto; }
+.home { min-height: calc(100dvh - 60px); background: var(--surface-page); color: var(--ink); }
+.home-inner { max-width: var(--content-width); box-sizing: border-box; padding: 56px var(--page-gutter) 0; margin: 0 auto; }
 .learning-hero { display: grid; grid-template-columns: 1fr 1.05fr; align-items: center; gap: 64px; }
 .hero-copy { padding: 16px 0; min-width: 0; }
 .eyebrow { display: flex; align-items: center; gap: 9px; font-size: 13px; color: #337ecc; font-weight: 600; letter-spacing: 1px; margin-bottom: 24px; }
@@ -130,6 +154,7 @@ onMounted(loadMine)
 .personal-links .status-warning { color: #9a5b08; }
 .personal-next { display: inline-flex; align-items: center; gap: 6px; color: #246bb2; font-size: 13px; line-height: 1.7; margin-top: 8px; padding: 6px 0; }
 .personal-next:hover { text-decoration: underline; }
+.personal-state { margin-top: 12px; }
 .explore-section { padding: 44px 0 36px; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 20px; }
 .section-heading h2 { font-size: 20px; line-height: 1.5; letter-spacing: -.3px; }

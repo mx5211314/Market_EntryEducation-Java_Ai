@@ -35,7 +35,7 @@ public class GithubOAuthController {
     private final UserService userService;
     private final OAuthStateService stateService;
     private final OAuthLoginService loginService;
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate restTemplate = com.investedu.smartassistant.util.HttpClients.bounded();
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public GithubOAuthController(UserService userService, OAuthStateService stateService,
@@ -48,6 +48,7 @@ public class GithubOAuthController {
     // 获取授权链接
     @GetMapping("/login-url")
     public String loginUrl(HttpServletRequest request) {
+        if (clientId.isBlank() || clientSecret.isBlank()) throw new org.springframework.web.server.ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "GitHub 登录尚未配置，请使用账号密码登录");
         return UriComponentsBuilder.fromUriString("https://github.com/login/oauth/authorize")
                 .queryParam("client_id", "{clientId}").queryParam("redirect_uri", "{redirectUri}")
                 .queryParam("scope", "read:user").queryParam("state", "{state}")

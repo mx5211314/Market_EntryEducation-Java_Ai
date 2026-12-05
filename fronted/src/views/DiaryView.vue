@@ -14,7 +14,7 @@
 
     <div class="content" ref="contentRef">
       <div class="inner">
-        <div class="kpi-row">
+        <div v-if="hasEntries" class="kpi-row">
           <div class="kpi-card">
             <span class="kpi-num">{{ stats.pendingCount ?? pending.length }}</span>
             <span class="kpi-label">待回顾记录</span>
@@ -26,7 +26,7 @@
             <span class="kpi-hint">已完成回顾 {{ stats.reviewedCount || 0 }} 条</span>
           </div>
           <div class="kpi-card">
-            <span class="kpi-num">{{ stats.planRate || 0 }}%</span>
+            <span class="kpi-num">{{ planRateText }}</span>
             <span class="kpi-label">写了卖出条件</span>
             <span class="kpi-hint">下单前就定好退出方式的比例</span>
           </div>
@@ -49,17 +49,28 @@
           <button class="primary-btn small" @click="openReview(pending[0])">开始对账</button>
         </div>
 
-        <div class="main-grid">
+        <div class="main-grid" :class="{ 'is-empty': !hasEntries }" :aria-busy="listLoading">
           <div class="col-left">
-            <div class="col-head">
+            <div v-if="hasEntries" class="col-head">
               <span class="col-title">时间线</span>
               <span class="col-note">共 {{ total }} 条<template v-if="total > pageSize">，第 {{ pageNum }} / {{ pageCount }} 页</template></span>
             </div>
 
-            <div class="empty-state" v-if="!diaries.length">
-              <div class="empty-icon">📝</div>
-              <p>还没有记录。下次下单前先写一条，把卖出条件定下来。</p>
-              <button class="primary-btn small" @click="openCreate">写第一条</button>
+            <AsyncPageState v-if="listLoading && !listLoaded" type="loading" title="正在加载投资日记" description="日记和统计信息马上就会显示。" />
+            <AsyncPageState v-if="loadError" :compact="listLoaded" type="error" title="日记加载失败"
+              :description="listLoaded ? '本次更新失败，已保留上次加载的日记与统计。请重新加载。' : '请检查网络连接后重试。'"
+              action-label="重新加载" :loading="listLoading" @action="loadAll(requestedPage)" />
+            <div class="empty-state" v-else-if="!listLoading && !diaries.length">
+              <div class="empty-icon" aria-hidden="true"><el-icon><EditPen /></el-icon></div>
+              <h2>从第一条决策记录开始</h2>
+              <p>先写下做决定的理由，再记下打算何时退出，留给之后的自己核对。</p>
+              <button type="button" class="primary-btn" @click="openCreate">写第一条</button>
+              <div class="empty-prompts" aria-label="可以从这三个问题开始">
+                <span>我为什么做这个决定？</span>
+                <span>什么情况会改变计划？</span>
+                <span>什么时候回来回顾？</span>
+              </div>
+              <p class="empty-stats-note">暂无数据。记录后可查看卖出计划比例与执行情况。</p>
             </div>
 
             <div v-for="d in diaries" :key="d.id" class="diary-card">
@@ -142,7 +153,7 @@
                 @current-change="changePage" />
             </div>
           </div>
-          <div class="col-right">
+          <div v-if="hasEntries" class="col-right">
             <div class="side-card">
               <div class="side-title">纪律分</div>
               <div v-if="hasDisciplineScore" class="ring-row">
@@ -156,7 +167,8 @@
                 </div>
               </div>
               <p v-else class="unrated-note">暂无评分。写下第一条记录后，再回来看自己的决策习惯。</p>
-              <div ref="trendRef" class="trend-chart" v-show="(stats.trend || []).length > 1"></div>
+              <div ref="trendRef" class="trend-chart" v-show="(stats.trend || []).length > 1" aria-hidden="true"></div>
+              <p v-if="(stats.trend || []).length" class="chart-summary">{{ trendSummary }}</p>
             </div>
 
             <div class="side-card" v-if="dirBars.length">
@@ -196,6 +208,13 @@
     <!-- 记录抽屉：快速档只要一句话，完整档才展开结构化字段，避免每次都填一大张表 -->
     <el-drawer v-model="drawer" :title="form.id ? '编辑记录' : '写投资日记'" size="min(520px, 100vw)" :before-close="beforeEditorClose">
       <div class="form-body">
+        <div v-if="draftNotice && !form.id" class="draft-notice" role="status">
+          <span>{{ draftNotice }}</span>
+          <button v-if="pendingDiaryDraft" type="button" :disabled="saving" @click="restoreDiaryDraft">恢复草稿</button>
+          <button v-if="pendingDiaryDraft" type="button" :disabled="saving" @click="discardDiaryDraft">删除草稿</button>
+          <button v-else type="button" @click="draftNotice = ''">关闭提示</button>
+        </div>
+        <el-form class="diary-fields" :disabled="saving || !!pendingDiaryDraft" @submit.prevent>
         <div class="mode-row">
           <el-radio-group v-model="form.recordType" size="small">
             <el-radio-button label="quick">快速记录</el-radio-button>
@@ -257,10 +276,11 @@
         <div class="field">
           <label>当时情绪</label>
           <div class="mood-grid">
-            <div v-for="m in MOODS" :key="m.name" class="mood-chip" :class="{ on: form.mood === m.name }"
+            <button v-for="m in MOODS" :key="m.name" type="button" class="mood-chip" :class="{ on: form.mood === m.name }"
+              :aria-pressed="form.mood === m.name" :disabled="saving || !!pendingDiaryDraft"
               @click="pickMood(m)">
               <span class="mood-icon">{{ m.icon }}</span>{{ m.name }}
-            </div>
+            </button>
           </div>
           <div class="mood-score">
             <span class="ms-label">情绪强度</span>
@@ -273,10 +293,11 @@
           <el-input v-model="form.content" type="textarea" :rows="5" maxlength="2000" show-word-limit
             placeholder="当时看到了什么、担心什么、和上次的判断有什么不同" />
         </div>
+        </el-form>
       </div>
       <template #footer>
         <button class="ghost-btn" :disabled="saving" @click="closeEditor">取消</button>
-        <button class="primary-btn small" :disabled="saving" @click="save">
+        <button class="primary-btn small" :disabled="saving || !!pendingDiaryDraft" @click="save">
           {{ saving ? '保存中…' : '保存' }}
         </button>
       </template>
@@ -340,11 +361,12 @@ import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from
 import { useRouter, onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { EditPen, BellFilled, WarningFilled, MagicStick } from '@element-plus/icons-vue'
-import * as echarts from 'echarts'
+import * as echarts from '@/utils/charts/diary'
 import {
   getDiaryList, getDiaryStats, getDiaryPending, getDiaryOptions,
   createDiary, updateDiary, removeDiary, reviewDiary, coachDiary
 } from '@/api/frontend'
+import AsyncPageState from '@/components/AsyncPageState.vue'
 
 const router = useRouter()
 
@@ -364,8 +386,27 @@ const MOODS = [
 const diaries = ref([])
 const pending = ref([])
 const stats = ref({})
+const listLoading = ref(true)
+const listLoaded = ref(false)
+const loadError = ref(false)
+const hasEntries = computed(() => Number(stats.value.total) > 0 || total.value > 0)
+const planRateText = computed(() => Number(stats.value.total) > 0 && stats.value.planRate != null
+  ? stats.value.planRate + '%' : '暂无数据')
 const hasDisciplineScore = computed(() => Number(stats.value.total) > 0 && stats.value.disciplineScore != null)
+const trendSummary = computed(() => {
+  const rows = (Array.isArray(stats.value.trend) ? stats.value.trend : [])
+    .filter(row => row?.score != null && Number.isFinite(Number(row.score)))
+    .slice().sort((a, b) => String(a.date).localeCompare(String(b.date)))
+  if (!rows.length) return '暂无可用的纪律分趋势。'
+  const latest = rows.at(-1)
+  if (rows.length === 1) return '最近记录日 ' + latest.date + ' 的纪律分为 ' + latest.score + ' 分。'
+  const change = Number(latest.score) - Number(rows[0].score)
+  return '最近 ' + rows.length + ' 个记录日，纪律分从 ' + rows[0].score + ' 分变为 ' + latest.score + ' 分，'
+    + (change === 0 ? '首尾持平。' : (change > 0 ? '上升 ' : '下降 ') + Math.abs(change) + ' 分。')
+})
 const pageNum = ref(1)
+const requestedPage = ref(1)
+let diaryRequest = 0
 const pageSize = ref(5)
 const total = ref(0)
 const contentRef = ref(null)
@@ -387,6 +428,56 @@ const emptyForm = () => ({
 const form = ref(emptyForm())
 const savedForm = ref(JSON.stringify(form.value))
 const hasUnsavedChanges = computed(() => drawer.value && JSON.stringify(form.value) !== savedForm.value)
+const draftNotice = ref('')
+const pendingDiaryDraft = ref(null)
+let initializingDiaryForm = false
+const draftKey = (() => {
+  try {
+    const username = sessionStorage.getItem('username') || JSON.parse(sessionStorage.getItem('userInfo') || '{}').username
+    return username ? 'diary-draft:' + encodeURIComponent(username) : null
+  } catch { return null }
+})()
+const readDiaryDraft = () => {
+  if (!draftKey) return null
+  try {
+    const draft = JSON.parse(localStorage.getItem(draftKey) || 'null')
+    const age = Date.now() - draft?.savedAt
+    if (draft?.version !== 1 || !Number.isFinite(age) || age < 0 || age >= 7 * 86400000 || !draft.form || typeof draft.form !== 'object' || draft.form.id != null) {
+      localStorage.removeItem(draftKey)
+      return null
+    }
+    return draft
+  } catch { return null }
+}
+const persistDiaryDraft = () => {
+  if (!draftKey || !drawer.value || form.value.id || saving.value || initializingDiaryForm || pendingDiaryDraft.value) return
+  try {
+    if (JSON.stringify(form.value) === savedForm.value) localStorage.removeItem(draftKey)
+    else localStorage.setItem(draftKey, JSON.stringify({ version: 1, savedAt: Date.now(), form: form.value }))
+  } catch { /* 不阻断当前编辑 */ }
+}
+const clearDiaryDraft = () => { try { if (draftKey) localStorage.removeItem(draftKey) } catch { /* 存储不可用时继续 */ } }
+const restoreDiaryDraft = () => {
+  if (saving.value || !pendingDiaryDraft.value) return
+  const draft = readDiaryDraft()
+  if (!draft) { draftNotice.value = ''; pendingDiaryDraft.value = null; return }
+  initializingDiaryForm = true
+  const restored = emptyForm()
+  for (const key of Object.keys(restored)) {
+    if (key === 'id') continue
+    if (key === 'reasonTags') restored[key] = Array.isArray(draft.form[key]) ? draft.form[key].filter(value => typeof value === 'string') : []
+    else if (typeof draft.form[key] === typeof restored[key]) restored[key] = draft.form[key]
+  }
+  restored.recordType = restored.recordType === 'full' ? 'full' : 'quick'
+  form.value = restored
+  savedForm.value = JSON.stringify(emptyForm())
+  pendingDiaryDraft.value = null
+  draftNotice.value = '已恢复本机保存的日记草稿。'
+  initializingDiaryForm = false
+  persistDiaryDraft()
+}
+const discardDiaryDraft = () => { if (saving.value) return; clearDiaryDraft(); pendingDiaryDraft.value = null; draftNotice.value = '' }
+watch(form, persistDiaryDraft, { deep: true, flush: 'sync' })
 let discardConfirmation = null
 const confirmEditorLeave = () => {
   if (saving.value) {
@@ -398,7 +489,10 @@ const confirmEditorLeave = () => {
     discardConfirmation = ElMessageBox.confirm('这条日记有未保存的修改，确定放弃吗？', '未保存的日记', {
       confirmButtonText: '放弃修改', cancelButtonText: '继续编辑', type: 'warning',
       closeOnClickModal: false
-    }).then(() => true).catch(() => false).finally(() => { discardConfirmation = null })
+    }).then(() => {
+      if (!form.value.id) clearDiaryDraft()
+      return true
+    }).catch(() => false).finally(() => { discardConfirmation = null })
   }
   return discardConfirmation
 }
@@ -409,6 +503,7 @@ const beforeEditorClose = async (done) => {
   if (await confirmEditorLeave()) done()
 }
 const onBeforeUnload = (event) => {
+  persistDiaryDraft()
   if (!hasUnsavedChanges.value && !saving.value) return
   event.preventDefault()
   event.returnValue = ''
@@ -417,7 +512,7 @@ onBeforeRouteLeave(confirmEditorLeave)
 const reviewForm = reactive({ triggered: true, executed: true, resultTag: '持平', note: '' })
 const executeRateText = computed(() => {
   const r = stats.value.executeRate
-  return r === undefined || r === null || r < 0 ? '暂无' : r + '%'
+  return r === undefined || r === null || r < 0 ? '暂无数据' : r + '%'
 })
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
 // 横条比饼图省一半高度，侧栏要钉住就不能太长；条宽按最多的那种操作归一化
@@ -472,6 +567,7 @@ const reviewClass = (d) => {
   return d.reviewExecuted ? 'ok' : 'bad'
 }
 const pickMood = (m) => {
+  if (saving.value || pendingDiaryDraft.value) return
   form.value.mood = m.name
   form.value.moodScore = m.score
 }
@@ -483,44 +579,60 @@ const goLearn = (biasName) => {
     query: { keyword: hit?.keyword || biasName, from: 'diary', bias: biasName }
   })
 }
-const loadAll = async () => {
+const loadAll = async (targetPage = pageNum.value) => {
+  const requestId = ++diaryRequest
+  requestedPage.value = targetPage
+  listLoading.value = true
+  loadError.value = false
   try {
     const [page, s, p] = await Promise.all([
-      getDiaryList({ pageNum: pageNum.value, pageSize: pageSize.value }),
+      getDiaryList({ pageNum: targetPage, pageSize: pageSize.value }),
       getDiaryStats(),
       getDiaryPending()
     ])
+    if (requestId !== diaryRequest) return false
+    // 删到当前页空了就退回上一页，否则页面看着像没数据
+    if (!page?.records?.length && targetPage > 1) {
+      const lastPage = Math.max(1, Math.ceil((page?.total || 0) / pageSize.value))
+      return await loadAll(Math.min(targetPage - 1, lastPage))
+    }
     diaries.value = page?.records || []
     total.value = page?.total || 0
-    // 删到当前页空了就退回上一页，否则页面看着像没数据
-    if (!diaries.value.length && pageNum.value > 1) {
-      pageNum.value = Math.min(pageNum.value - 1, pageCount.value)
-      return loadAll()
-    }
+    pageNum.value = targetPage
     stats.value = s || {}
     pending.value = p || []
+    listLoaded.value = true
     await nextTick()
-    renderCharts()
+    if (requestId === diaryRequest) renderCharts()
+    return requestId === diaryRequest
   } catch (e) {
+    if (requestId !== diaryRequest) return false
+    loadError.value = true
     ElMessage.error('加载日记失败，请稍后重试')
+    return false
+  } finally {
+    if (requestId === diaryRequest) listLoading.value = false
   }
 }
 
 const changePage = async (p) => {
-  pageNum.value = p
-  await loadAll()
-  contentRef.value?.scrollTo({ top: 0, behavior: 'smooth' })
+  if (await loadAll(p)) contentRef.value?.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
 const openCreate = () => {
   if (drawer.value && (hasUnsavedChanges.value || saving.value)) return
+  initializingDiaryForm = true
   form.value = emptyForm()
   savedForm.value = JSON.stringify(form.value)
+  pendingDiaryDraft.value = readDiaryDraft()
+  draftNotice.value = pendingDiaryDraft.value ? '发现一份未保存的日记草稿。' : ''
+  initializingDiaryForm = false
   drawer.value = true
 }
 
 const openEdit = (d) => {
   if (drawer.value && (hasUnsavedChanges.value || saving.value)) return
+  initializingDiaryForm = true
   form.value = {
     id: d.id,
     recordType: d.recordType === 'full' ? 'full' : 'quick',
@@ -536,11 +648,14 @@ const openEdit = (d) => {
     content: d.content || ''
   }
   savedForm.value = JSON.stringify(form.value)
+  pendingDiaryDraft.value = null
+  draftNotice.value = ''
+  initializingDiaryForm = false
   drawer.value = true
 }
 
 const save = async () => {
-  if (saving.value) return
+  if (saving.value || pendingDiaryDraft.value) return
   const f = form.value
   if (!f.content.trim()) {
     ElMessage.warning('请填写日记内容')
@@ -558,6 +673,8 @@ const save = async () => {
     }
     ElMessage.success('保存成功')
     savedForm.value = JSON.stringify(form.value)
+    if (!f.id) clearDiaryDraft()
+    draftNotice.value = ''
     drawer.value = false
     // 新记录排在最前，编辑则留在当前页
     if (!f.id) pageNum.value = 1
@@ -616,6 +733,11 @@ const submitReview = async () => {
   }
 }
 const renderCharts = () => {
+  if (!trendRef.value) {
+    trendChart?.dispose()
+    trendChart = null
+    return
+  }
   const trend = stats.value.trend || []
   if (trendRef.value && trend.length > 1) {
     if (!trendChart) trendChart = echarts.init(trendRef.value)
@@ -671,6 +793,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  diaryRequest++
   window.removeEventListener('beforeunload', onBeforeUnload)
   window.removeEventListener('resize', onResize)
   trendChart?.dispose()
@@ -680,32 +803,20 @@ onUnmounted(() => {
 
 <style scoped lang="scss">
 /* 配色沿用风险测评与模拟引导两页：蓝为主，绿=守住纪律，橙红=需要注意 */
-$brand: #409eff;
+$brand: #337ecc;
 $green: #67c23a;
 $orange: #e6a23c;
 $red: #f56c6c;
-$line: rgba(64, 158, 255, 0.15);
+$line: #dfe6ed;
 
 .diary-container {
   position: relative;
-  height: calc(100vh - 60px);
-  background: #fff;
+  height: calc(100dvh - 60px);
+  background: var(--surface-page);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 
-  &::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background-image:
-      linear-gradient(rgba(64, 158, 255, 0.05) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(64, 158, 255, 0.05) 1px, transparent 1px);
-    background-size: 72px 72px;
-    mask-image: radial-gradient(ellipse 90% 80% at 50% 20%, #000 30%, transparent 80%);
-    pointer-events: none;
-    z-index: 0;
-  }
 }
 
 .page-head {
@@ -713,11 +824,11 @@ $line: rgba(64, 158, 255, 0.15);
   z-index: 2;
   flex-shrink: 0;
   border-bottom: 1px solid $line;
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(12px);
+  background: #fff;
 
   .head-inner {
-    padding: 16px 7vw;
+    max-width: var(--content-width); margin: 0 auto; box-sizing: border-box;
+    padding: 16px var(--page-gutter);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -731,8 +842,8 @@ $line: rgba(64, 158, 255, 0.15);
     min-width: 0;
     flex: 1;
 
-    h1 { font-size: 22px; font-weight: 800; color: #333; margin: 0; white-space: nowrap; }
-    .subtitle { font-size: 13px; color: #999; }
+    h1 { font-size: 22px; font-weight: 650; color: var(--ink); margin: 0; white-space: nowrap; }
+    .subtitle { font-size: 13px; color: var(--ink-muted); }
   }
 }
 /* KPI 从顶栏移到内容区第一屏：顶栏只留标题和入口，四个数字才有地方把口径写清楚 */
@@ -744,12 +855,12 @@ $line: rgba(64, 158, 255, 0.15);
 
   .kpi-card {
     padding: 16px 18px;
-    border-radius: 14px;
-    background: linear-gradient(135deg, rgba(64, 158, 255, 0.06), rgba(103, 194, 58, 0.03));
+    border-radius: 12px;
+    background: #fff;
     border: 1px solid $line;
     transition: all 0.3s cubic-bezier(0.22, 1, 0.36, 1);
 
-    &:hover { box-shadow: 0 4px 16px rgba(64, 158, 255, 0.1); transform: translateY(-1px); }
+    &:hover { border-color: #bbcddd; }
   }
 
   .kpi-num {
@@ -772,7 +883,7 @@ $line: rgba(64, 158, 255, 0.15);
     color: #555;
   }
 
-  .kpi-hint { display: block; margin-top: 2px; font-size: 11.5px; color: #b0b4bc; }
+  .kpi-hint { display: block; margin-top: 5px; font-size: 12px; line-height: 1.6; color: var(--ink-muted); }
 }
 
 .content {
@@ -781,9 +892,9 @@ $line: rgba(64, 158, 255, 0.15);
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 24px 7vw 48px;
+  padding: 24px var(--page-gutter) 40px;
 
-  .inner { max-width: 1180px; margin: 0 auto; }
+  .inner { max-width: calc(var(--content-width) - 2 * var(--page-gutter)); margin: 0 auto; }
 }
 
 .main-grid {
@@ -792,6 +903,7 @@ $line: rgba(64, 158, 255, 0.15);
   gap: 22px;
   align-items: start;
 }
+.main-grid.is-empty { grid-template-columns: minmax(0, 1fr); }
 /* 侧栏跟着滚动条钉住：时间线可能很长，纪律分和偏差是边看边对照的参照物 */
 .col-right {
   position: sticky;
@@ -856,7 +968,7 @@ $line: rgba(64, 158, 255, 0.15);
 .diary-card {
   background: #fff;
   border: 1px solid $line;
-  border-radius: 16px;
+  border-radius: 12px;
   padding: 16px 18px;
   margin-bottom: 14px;
   transition: all 0.3s cubic-bezier(0.22, 1, 0.36, 1);
@@ -1052,7 +1164,7 @@ $line: rgba(64, 158, 255, 0.15);
 .side-card {
   background: #fff;
   border: 1px solid $line;
-  border-radius: 16px;
+  border-radius: 12px;
   padding: 16px;
 
   .side-title {
@@ -1096,6 +1208,7 @@ $line: rgba(64, 158, 255, 0.15);
 }
 
 .trend-chart { height: 120px; margin-top: 12px; }
+.chart-summary { margin-top: 10px; color: var(--ink-muted); font-size: 12px; line-height: 1.75; }
 .dir-bar {
   display: flex;
   align-items: center;
@@ -1187,27 +1300,35 @@ $line: rgba(64, 158, 255, 0.15);
 .empty-state {
   padding: 48px 24px;
   text-align: center;
-  background: linear-gradient(135deg, rgba(64, 158, 255, 0.05), rgba(103, 194, 58, 0.03));
+  background: #fff;
   border: 1px solid $line;
-  border-radius: 16px;
+  border-radius: 12px;
 
-  .empty-icon { font-size: 34px; }
-  p { margin: 12px 0 18px; font-size: 13.5px; color: #999; }
+  .empty-icon { display: grid; place-items: center; width: 48px; height: 48px; margin: 0 auto 16px; border-radius: 12px; background: #edf3fa; color: $brand; font-size: 24px; }
+  h2 { font-size: 22px; font-weight: 600; color: var(--ink); line-height: 1.5; }
+  p { max-width: 480px; margin: 12px auto 22px; font-size: 14px; line-height: 1.8; color: var(--ink-muted); }
+  .empty-prompts { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px 24px; margin-top: 28px; color: #46617a; font-size: 13px; line-height: 1.7; }
+  .empty-stats-note { margin-top: 20px; margin-bottom: 0; font-size: 12px; }
 }
+.draft-notice { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; margin: 0 0 18px; padding: 12px 14px; border: 1px solid #d8e7f5; border-radius: 10px; background: #f6faff; color: #40556c; font-size: 13px; }
+.diary-fields { min-width: 0; }
+.draft-notice span { flex: 1 1 220px; }
+.draft-notice button { min-height: var(--control-height-touch); padding: 0 12px; border: 1px solid #cad8e6; border-radius: 8px; background: #fff; color: #245f9e; font: inherit; cursor: pointer; }
 
 .primary-btn {
   border: none;
-  border-radius: 10px;
+  border-radius: 8px;
   padding: 12px 32px;
   font-size: 15px;
   font-weight: 600;
   color: #fff;
   cursor: pointer;
-  background: linear-gradient(135deg, $brand, #66b1ff);
-  box-shadow: 0 4px 16px rgba(64, 158, 255, 0.25);
+  background: $brand;
+  box-shadow: none;
   transition: all 0.3s cubic-bezier(0.22, 1, 0.36, 1);
 
-  &:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(64, 158, 255, 0.32); }
+  &:hover:not(:disabled) { background: #246bb2; }
+  &:focus-visible { outline: 2px solid #245f9e; outline-offset: 3px; }
   &:disabled { background: #dcdfe6; box-shadow: none; cursor: not-allowed; }
 
   &.small {
@@ -1284,7 +1405,9 @@ $line: rgba(64, 158, 255, 0.15);
   gap: 6px;
 
   .mood-chip {
+    min-height: var(--control-height-touch);
     padding: 8px 4px;
+    font-family: inherit;
     border-radius: 10px;
     text-align: center;
     font-size: 12px;
@@ -1292,6 +1415,7 @@ $line: rgba(64, 158, 255, 0.15);
     background: #fafbfc;
     border: 1px solid rgba(64, 158, 255, 0.12);
     cursor: pointer;
+    &:disabled { cursor: default; opacity: .6; }
     transition: all 0.3s cubic-bezier(0.22, 1, 0.36, 1);
 
     &:hover { border-color: $brand; }
@@ -1338,8 +1462,9 @@ $line: rgba(64, 158, 255, 0.15);
 }
 
 @media (max-width: 820px) {
-  .page-head .head-inner { flex-wrap: wrap; gap: 12px; padding: 14px 5vw; }
-  .content { padding: 18px 5vw 40px; }
+  .page-head .head-inner { flex-wrap: wrap; gap: 12px; padding: 14px var(--page-gutter); }
+  .page-head .head-title { flex-wrap: wrap; gap: 4px 12px; }
+  .content { padding: 18px var(--page-gutter) 40px; }
   .kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .kpi-row .kpi-card { padding: 12px 14px; }
   .kpi-row .kpi-num { font-size: 24px; }

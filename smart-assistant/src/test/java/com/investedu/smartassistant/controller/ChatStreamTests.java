@@ -28,6 +28,7 @@ class ChatStreamTests {
     @BeforeEach
     void setup() {
         ChatController controller = new ChatController();
+        ReflectionTestUtils.setField(controller, "chatExecutor", (java.util.concurrent.Executor) java.util.concurrent.ForkJoinPool.commonPool());
         AuthContext auth = mock(AuthContext.class);
         when(auth.requireUserId()).thenReturn(55L);
         ReflectionTestUtils.setField(controller, "authContext", auth);
@@ -88,5 +89,14 @@ class ChatStreamTests {
         pending.getAsyncResult(10_000);
         return mvc.perform(asyncDispatch(pending)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void quotaFailureProducesSafeActionableMessageAndNoAssistantRecord() throws Exception {
+        when(rewriter.rewrite(anyString())).thenThrow(new RuntimeException("insufficient_quota secret-provider-key"));
+        String body = stream();
+        assertTrue(body.contains("额度或账户余额不足"));
+        assertFalse(body.contains("secret-provider-key"));
+        verify(messages, never()).saveMessage(eq("owned"), eq(55L), eq("assistant"), anyString(), anyString());
     }
 }

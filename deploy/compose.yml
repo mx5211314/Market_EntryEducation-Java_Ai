@@ -1,0 +1,62 @@
+name: market-education
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: '3'
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: invest_edu
+      MYSQL_USER: invest_edu
+      MYSQL_PASSWORD: ${DB_PASSWORD:?请设置 DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?请设置 DB_ROOT_PASSWORD}
+      TZ: Asia/Shanghai
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ../smart-assistant/db/migrations/V001__create_tables.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: [CMD-SHELL, 'MYSQL_PWD=$$MYSQL_PASSWORD mysql --host=127.0.0.1 -u$$MYSQL_USER -D invest_edu -e "SELECT 1" >/dev/null 2>&1']
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+    logging: *logging
+  backend:
+    image: market-education-api:${RELEASE_TAG:-local}
+    build:
+      context: ..
+      dockerfile: deploy/backend.Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 45s
+    env_file: .env
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_USERNAME: invest_edu
+      DB_URL: jdbc:mysql://db:3306/invest_edu?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=utf8
+      UPLOAD_DIR: /app/uploads
+      TZ: Asia/Shanghai
+    volumes:
+      - uploads:/app/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 2g
+    logging: *logging
+  frontend:
+    image: market-education-web:${RELEASE_TAG:-local}
+    build:
+      context: ..
+      dockerfile: deploy/frontend.Dockerfile
+    restart: unless-stopped
+    ports:
+      - '${WEB_BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:8080'
+    depends_on:
+      backend:
+        condition: service_healthy
+    logging: *logging
+volumes:
+  mysql-data:
+  uploads:

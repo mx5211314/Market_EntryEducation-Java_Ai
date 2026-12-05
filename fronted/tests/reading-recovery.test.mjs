@@ -33,7 +33,7 @@ const component = (name, api = {}, options = {}) => {
       ElMessage: Object.fromEntries(['error', 'warning', 'success'].map(type => [type, message => notices.push({ type, message })])),
       ElMessageBox: { confirm: options.confirm || (async () => {}) }
     },
-    '@element-plus/icons-vue': {}, echarts: {}, dompurify: { sanitize: value => value }, '@/components/MarkdownRenderer.vue': {},
+    '@element-plus/icons-vue': {}, '@/utils/charts': {}, '@/utils/charts/dashboard': {}, '@/utils/charts/diary': {}, '@/utils/charts/assessment': {}, '@/utils/charts/sim-trade': {}, dompurify: { sanitize: value => value }, '@/components/MarkdownRenderer.vue': {},
     '@/stores/suitability': { useSuitabilityStore: () => ({ load: options.loadSuitability || (async () => {}) }) },
     '@/api/frontend': { getRecommendList: async () => ({ records: [] }), checkFavorite: async () => ({ favorited: false }),
       getAssessmentLatest: async () => null, getAssessmentHistory: async () => ({ records: [] }),

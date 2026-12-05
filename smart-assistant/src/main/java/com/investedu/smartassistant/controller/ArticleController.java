@@ -66,7 +66,7 @@ public class ArticleController {
         if (id == null || id <= 0) throw new IllegalArgumentException("文章编号无效");
         Article article = articleService.getById(id);
         if (article == null || article.getStatus() != 1) {
-            throw new RuntimeException("文章不存在或未发布");
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "文章不存在或未发布");
         }
         articleService.increaseReadCount(id);
         article.setReadCount(article.getReadCount() == null ? 1 : article.getReadCount() + 1);

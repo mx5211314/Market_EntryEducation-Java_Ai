@@ -2,6 +2,7 @@ package com.investedu.smartassistant.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.investedu.smartassistant.agent.InvestmentAgentGraph;
+import com.investedu.smartassistant.monitoring.ModelUsageService;
 import com.investedu.smartassistant.agent.GraphState;
 import com.investedu.smartassistant.entity.ChatMessage;
 import com.investedu.smartassistant.entity.ChatSession;
@@ -18,12 +19,14 @@ import com.investedu.smartassistant.util.AuthContext;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.chat.ChatLanguageModel;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
@@ -60,6 +63,10 @@ public class ChatController {
 
     @Autowired
     private AnswerSourceService answerSourceService;
+
+    @Autowired
+    @Qualifier("chatExecutor")
+    private Executor chatExecutor;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -172,7 +179,8 @@ public class ChatController {
         final String finalSessionId = sessionId;
         final String finalUserMessage = userMessage;
         final String riskProfile = riskProfilePrompt(userId);
-        CompletableFuture.runAsync(() -> {
+        try {
+        chatExecutor.execute(() -> {
             try {
                 String rewritten = queryRewriter.rewrite(finalUserMessage);
                 if (closed.get()) return;
@@ -198,13 +206,19 @@ public class ChatController {
                 if (closed.get()) return;
                 try {
                     emitter.send(SseEmitter.event().name("error")
-                            .data(Map.of("message", "回复生成失败，请稍后重试")));
+                            .data(Map.of("message", ModelUsageService.failure(error).message())));
                     emitter.complete();
                 } catch (Exception sendError) {
                     emitter.completeWithError(sendError);
                 }
             }
         });
+        } catch (RejectedExecutionException busy) {
+            try {
+                emitter.send(SseEmitter.event().name("error").data(Map.of("message", "当前咨询较多，请稍后重试")));
+                emitter.complete();
+            } catch (Exception error) { emitter.completeWithError(error); }
+        }
         return emitter;
     }
 

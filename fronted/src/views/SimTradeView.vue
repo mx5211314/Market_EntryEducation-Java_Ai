@@ -18,7 +18,12 @@
       <div class="inner">
         <!-- ===== 第一步：风险画像 ===== -->
         <template v-if="step === 0">
-          <div class="intro-card" v-if="profile">
+          <AsyncPageState v-if="initialLoading" type="loading" title="正在准备模拟引导" description="正在加载风险画像和模拟标的。" />
+          <AsyncPageState v-else-if="initialError && !profile" type="error" title="模拟引导暂时无法加载" :description="initialError"
+            action-label="重试加载" :loading="initialLoading" @action="loadInitialData" />
+          <AsyncPageState v-if="!initialLoading && initialError && profile" type="error" title="模拟标的暂时无法更新"
+            :description="initialError + ' 当前风险画像仍可查看。'" action-label="重试加载" :loading="initialLoading" @action="loadInitialData" />
+          <div class="intro-card" v-if="profile && !initialLoading">
             <div class="intro-icon">🎮</div>
             <h2>{{ profile.hasProfile ? '按您的风险等级配一个模拟组合' : '先完成风险测评才能开始' }}</h2>
             <p class="intro-desc" v-if="profile.hasProfile">
@@ -150,7 +155,11 @@
               <span class="block-note">±1 倍标准差</span>
             </div>
             <div ref="chartRef" class="proj-chart"></div>
-            <p class="block-text">{{ report.projection?.note }}</p>
+            <div class="projection-summary" role="note" aria-label="收益区间推演文字摘要">
+              <b>推演摘要</b>
+              <span>{{ projectionSummary }}</span>
+              <span>{{ report.projection?.note }}</span>
+            </div>
           </div>
 
           <div class="result-block">
@@ -182,7 +191,8 @@ import { ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Coin, Histogram, Lock, Delete } from '@element-plus/icons-vue'
-import * as echarts from 'echarts'
+import { init as initChart } from '@/utils/charts/sim-trade'
+import AsyncPageState from '@/components/AsyncPageState.vue'
 import {
   getSimProducts,
   getSimProfile,
@@ -215,6 +225,25 @@ const amount = ref(100000)
 const report = ref({})
 const analyzing = ref(false)
 const saving = ref(false)
+const projectionSummary = computed(() => {
+  const projection = report.value.projection
+  if (!projection) return '暂无推演数据。'
+  const amount = Number(report.value.amount || 0)
+  const rows = [
+    ['乐观', projection.optimistic], ['中性', projection.neutral], ['悲观', projection.pessimistic]
+  ].map(([name, values]) => ({ name, values: Array.isArray(values) ? values : [] }))
+  return rows.map(row => {
+    const last = row.values.at(-1)
+    if (last == null || last === '') return row.name + '情景暂缺终值数据。'
+    const end = Number(last)
+    if (!Number.isFinite(end)) return row.name + '情景暂缺终值数据。'
+    const profit = end - amount
+    const change = profit === 0 ? '与本金持平' : (profit > 0 ? '增加 ' : '减少 ') + Math.abs(profit).toLocaleString('zh-CN') + ' 元'
+    return row.name + '情景：12 个月后约 ' + end.toLocaleString('zh-CN') + ' 元（' + change + '）。'
+  }).join(' ')
+})
+const initialLoading = ref(true)
+const initialError = ref('')
 const chartRef = ref(null)
 let chart = null
 
@@ -315,7 +344,7 @@ const askAi = () => {
 const renderChart = () => {
   const proj = report.value.projection
   if (!chartRef.value || !proj) return
-  if (!chart) chart = echarts.init(chartRef.value)
+  if (!chart) chart = initChart(chartRef.value)
   const line = (name, data, color, dashed) => ({
     name,
     type: 'line',
@@ -379,17 +408,25 @@ const loadPortfolios = async () => {
   }
 }
 
-onMounted(async () => {
-  window.addEventListener('resize', onResize)
+const loadInitialData = async () => {
+  initialLoading.value = true
+  initialError.value = ''
   try {
     const [list, prof] = await Promise.all([getSimProducts(), getSimProfile()])
-    products.value = list || []
+    if (!Array.isArray(list) || !list.length || typeof prof?.hasProfile !== 'boolean') throw new Error('模拟数据暂不可用')
+    products.value = list
     profile.value = prof
     clearAll()
   } catch (e) {
-    ElMessage.error('标的池加载失败，请稍后重试')
-    profile.value = { hasProfile: false, reason: '数据加载失败，请刷新页面重试' }
+    initialError.value = '请检查网络连接后重试。'
+  } finally {
+    initialLoading.value = false
   }
+}
+
+onMounted(async () => {
+  window.addEventListener('resize', onResize)
+  await loadInitialData()
   loadPortfolios()
 })
 
@@ -821,6 +858,8 @@ $line: rgba(64, 158, 255, 0.15);
   width: 100%;
   height: 260px;
 }
+.projection-summary { display: grid; gap: 6px; margin-top: 10px; padding: 12px 14px; border-radius: 9px; background: #f6faff; color: #506176; font-size: 12px; line-height: 1.75; }
+.projection-summary b { color: #243247; font-size: 13px; }
 
 .hold-row {
   display: flex;

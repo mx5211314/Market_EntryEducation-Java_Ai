@@ -1,0 +1,10 @@
+.git
+**/node_modules
+**/target
+**/dist
+**/.idea
+**/uploads
+deploy/.env
+deploy/backups
+**/application.yml
+**/*.log

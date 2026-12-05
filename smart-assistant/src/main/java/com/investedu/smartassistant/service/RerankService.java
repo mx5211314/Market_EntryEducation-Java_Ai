@@ -16,7 +16,7 @@ import java.util.stream.Collectors;
 @ConditionalOnProperty(name = "rerank.enabled", havingValue = "true")
 public class RerankService {
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate restTemplate = com.investedu.smartassistant.util.HttpClients.bounded();
 
     @Value("${rerank.api-key}")
     private String apiKey;

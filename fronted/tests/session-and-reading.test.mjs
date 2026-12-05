@@ -35,7 +35,7 @@ const chat = (overrides = {}) => {
     'vue-router': { useRoute: () => ({ query: {} }) },
     'element-plus': { ElMessage: { error: text => notices.push(text) }, ElMessageBox: {} },
     '@element-plus/icons-vue': {}, '@/api/frontend': api,
-    '@/components/MarkdownRenderer.vue': {}, '@/utils/chatStream': { createChatStreamParser },
+    '@/components/MarkdownRenderer.vue': {}, '@/components/ChatServiceStatus.vue': {}, '@/utils/chatStream': { createChatStreamParser },
   }
   const module = { exports: {} }
   new Function('require', 'module', 'exports', compiled)(name => {
@@ -65,10 +65,25 @@ test('示例问题只填入输入框，由用户确认后发送', async () => {
   const { state } = chat({ sendMessageStream: () => { sends++ } })
   state.createNewSession()
   assert.equal(state.showStarters.value, true)
+  assert.equal(state.conversationMessages.value.length, 0)
   await state.useStarter('股票和基金有什么区别？')
   assert.equal(state.inputText.value, '股票和基金有什么区别？')
   assert.equal(state.messages.value.length, 1)
   assert.equal(sends, 0)
+})
+
+test('欢迎区兼容旧会话欢迎语，用户发送相同文字仍正常显示', async () => {
+  const { state } = chat()
+  state.createNewSession()
+  const greeting = state.messages.value[0].content
+  await state.switchSession(session('A'))
+  state.messages.value = [
+    { id: 1, role: 'assistant', content: greeting },
+    { id: 2, role: 'user', content: greeting },
+    { id: 3, role: 'assistant', content: '实际回复' },
+  ]
+  assert.equal(state.showStarters.value, false)
+  assert.deepEqual(state.conversationMessages.value.map(item => item.id), [2, 3])
 })
 
 test('中文输入法确认候选词时不会发送消息', async () => {

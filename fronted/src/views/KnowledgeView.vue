@@ -41,15 +41,15 @@
 
         <div class="nav-group" v-if="recommendList.length">
           <div class="group-label">热门阅读</div>
-          <div
+          <router-link
             v-for="(item, index) in recommendList"
             :key="item.id"
             class="hot-item"
             :title="item.title"
-            @click="goDetail(item.id)">
+            :to="'/knowledge/' + item.id">
             <span class="hot-rank" :class="{ top: index < 3 }">{{ index + 1 }}</span>
             <span class="hot-title">{{ item.title }}</span>
-          </div>
+          </router-link>
         </div>
         <div v-if="recommendError" class="sidebar-notice">
           热门阅读暂未加载。<button type="button" @click="loadRecommend">重试</button>
@@ -65,7 +65,7 @@
         <div class="from-bar" v-if="fromBias">
           <el-icon><WarningFilled /></el-icon>
           <span>你的投资日记里出现过 <b>{{ fromBias }}</b>，这些内容讲的是相关主题</span>
-          <span class="from-back" @click="router.push('/diary')">回到日记</span>
+          <router-link class="from-back" to="/diary">回到日记</router-link>
         </div>
         <div class="list-toolbar" v-if="!loading && !loadError">
           <span class="result-count">
@@ -78,16 +78,10 @@
           </button>
         </div>
         <!-- 文档列表：整段包在一张白卡里，行之间用 1px 分割线，比一堆独立卡片安静 -->
-        <div v-if="loading" class="loading-state" role="status" aria-live="polite">
-          <p>正在加载文章…</p>
-          <el-skeleton :rows="6" animated />
-        </div>
-        <el-empty v-else-if="loadError" :image-size="80"
-          :description="loadError.title" role="status" aria-live="polite">
-          <p class="state-description">{{ loadError.description }}</p>
-          <el-button v-if="loadError.needsLogin" type="primary" @click="loginToRead">去登录</el-button>
-          <el-button @click="reloadKnowledge">重新加载</el-button>
-        </el-empty>
+        <AsyncPageState v-if="loading" type="loading" title="正在加载知识库" description="正在按当前搜索条件查找文章。" />
+        <AsyncPageState v-else-if="loadError" type="error" :title="loadError.title"
+          :description="loadError.description" action-label="重新加载"
+          :secondary-label="loadError.needsLogin ? '去登录' : ''" @action="reloadKnowledge" @secondary="loginToRead" />
         <div class="doc-list" v-else-if="articles.length">
           <router-link
             v-for="article in articles"
@@ -117,12 +111,9 @@
           </router-link>
         </div>
 
-        <el-empty
-          v-else
-          :image-size="100"
-          :description="emptyText">
-          <el-button v-if="category !== '全部' || appliedKeyword" @click="resetFilter">查看全部文章</el-button>
-        </el-empty>
+        <AsyncPageState v-else type="empty" :title="emptyText"
+          :description="category !== '全部' || appliedKeyword ? '调整搜索词或分类，看看有没有其他内容。' : ''"
+          :action-label="category !== '全部' || appliedKeyword ? '查看全部文章' : ''" @action="resetFilter" />
 
         <div class="pagination-wrapper" v-if="!loading && !loadError && total > pageSize">
           <el-pagination
@@ -144,6 +135,7 @@ import { useRouter } from 'vue-router'
 import { getKnowledgeList, getArticleCategories } from '@/api/frontend'
 import { Search, View, WarningFilled } from '@element-plus/icons-vue'
 import LearningPath from '@/components/LearningPath.vue'
+import AsyncPageState from '@/components/AsyncPageState.vue'
 
 const router = useRouter()
 const guideOpen = ref(router.currentRoute.value.query.guide === 'beginner')
@@ -262,10 +254,6 @@ const handlePageChange = (page) => {
   loadArticles()
 }
 
-const goDetail = (id) => {
-  router.push(`/knowledge/${id}`)
-}
-
 const formatDate = (date) => {
   if (!date) return ''
   const d = new Date(date)
@@ -312,34 +300,21 @@ onBeforeUnmount(() => { articleRequest++ })
 </script>
 
 <style scoped lang="scss">
-/* 配色跟首页对齐：蓝为主，绿橙点缀，文字走 #333/#666/#999 */
-$brand: #409eff;
+/* 与首页共用主色、页面背景和内容宽度。 */
+$brand: #337ecc;
 $green: #67c23a;
 $orange: #e6a23c;
-$line: rgba(64, 158, 255, 0.15);
+$line: #dfe6ed;
 
 /* 整页不滚：高度锁死一屏，只让文章列表区域内部滚动 */
 .knowledge-container {
   position: relative;
-  height: calc(100vh - 60px);
-  background: #fff;
+  height: calc(100dvh - 60px);
+  background: var(--surface-page);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 
-  /* 首页同款网格底纹 */
-  &::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background-image:
-      linear-gradient(rgba(64, 158, 255, 0.05) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(64, 158, 255, 0.05) 1px, transparent 1px);
-    background-size: 72px 72px;
-    mask-image: radial-gradient(ellipse 90% 80% at 50% 30%, #000 30%, transparent 80%);
-    pointer-events: none;
-    z-index: 0;
-  }
 
   :deep(mark) {
     background: rgba(64, 158, 255, 0.2);
@@ -353,12 +328,11 @@ $line: rgba(64, 158, 255, 0.15);
   z-index: 2;
   flex-shrink: 0;
   border-bottom: 1px solid $line;
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(12px);
+  background: #fff;
 
-  /* 横向内边距用 vw，和首页 sec-inner 的 7vw 一致，页面才铺满浏览器 */
   .head-inner {
-    padding: 16px 7vw;
+    max-width: var(--content-width); margin: 0 auto; box-sizing: border-box;
+    padding: 16px var(--page-gutter);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -373,15 +347,15 @@ $line: rgba(64, 158, 255, 0.15);
 
     h1 {
       font-size: 22px;
-      font-weight: 800;
-      color: #333;
+      font-weight: 650;
+      color: var(--ink);
       margin: 0;
       white-space: nowrap;
     }
 
     .subtitle {
       font-size: 13px;
-      color: #999;
+      color: var(--ink-muted);
       white-space: nowrap;
     }
   }
@@ -410,7 +384,8 @@ $line: rgba(64, 158, 255, 0.15);
   display: flex;
   align-items: stretch;
   gap: 40px;
-  padding: 0 7vw;
+  width: 100%; max-width: var(--content-width); margin: 0 auto; box-sizing: border-box;
+  padding: 0 var(--page-gutter);
 }
 
 .knowledge-container .sidebar {
@@ -461,6 +436,9 @@ $line: rgba(64, 158, 255, 0.15);
 }
 .knowledge-container .sidebar .hot-item {
   display: flex;
+  min-height: var(--control-height-touch);
+  align-items: center;
+  color: inherit;
   gap: 10px;
   padding: 8px 12px;
   border-radius: 10px;
@@ -570,10 +548,9 @@ $line: rgba(64, 158, 255, 0.15);
   }
 
   .doc-list {
-    border: 1px solid rgba(64, 158, 255, 0.12);
-    border-radius: 20px;
-    background: rgba(255, 255, 255, 0.9);
-    box-shadow: 0 10px 30px rgba(64, 158, 255, 0.08);
+    border: 1px solid $line;
+    border-radius: 12px;
+    background: #fff;
     overflow: hidden;
   }
 
@@ -626,7 +603,7 @@ $line: rgba(64, 158, 255, 0.15);
 
   .doc-summary {
     font-size: 13px;
-    color: #999;
+    color: var(--ink-muted);
     line-height: 1.7;
     margin: 0 0 10px;
     display: -webkit-box;
@@ -643,7 +620,7 @@ $line: rgba(64, 158, 255, 0.15);
     flex-wrap: wrap;
     gap: 14px;
     font-size: 12px;
-    color: #999;
+    color: var(--ink-muted);
 
     .meta-cat {
       color: $green;
@@ -702,6 +679,8 @@ $line: rgba(64, 158, 255, 0.15);
     .head-search {
       width: 100%;
     }
+    .page-head .head-title { flex-wrap: wrap; gap: 4px 12px; }
+    .page-head .head-title .subtitle { white-space: normal; line-height: 1.7; }
 
     .content {
       flex-direction: column;

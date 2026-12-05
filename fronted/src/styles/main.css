@@ -38,7 +38,20 @@ li {
   --card-bg: #ffffff;
 
   /* 主题色 */
-  --primary-color: #409eff;
+  --primary-color: #337ecc;
+  --primary-hover: #246bb2;
+  --surface-page: #f8fafc;
+  --surface-raised: #ffffff;
+  --surface-muted: #f1f5f9;
+  --surface-border: #dfe6ed;
+  --ink: #243247;
+  --ink-muted: #64748b;
+  --text-tertiary: #8492a6;
+  --focus-ring: #245f9e;
+  --control-height: 40px;
+  --control-height-touch: 44px;
+  --content-width: 1120px;
+  --page-gutter: clamp(20px, 2.5vw, 32px);
   --primary-gradient: linear-gradient(135deg, #409eff 0%, #53a8ff 100%);
   --primary-orange: #ff9900;
   --primary-purple: #722ed1;

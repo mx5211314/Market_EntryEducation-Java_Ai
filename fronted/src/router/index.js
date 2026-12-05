@@ -1,11 +1,12 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useSuitabilityStore } from '../stores/suitability'
-import LoginView from '../views/LoginView.vue'
-import RegisterView from '../views/RegisterView.vue'
-import AuthLayout from '../layouts/AuthLayout.vue'
 import FrontendLayout from '../layouts/FrontendLayout.vue'
-import BackendLayout from '../layouts/BackendLayout.vue'
+
+const LoginView = () => import('../views/LoginView.vue')
+const RegisterView = () => import('../views/RegisterView.vue')
+const AuthLayout = () => import('../layouts/AuthLayout.vue')
+const BackendLayout = () => import('../layouts/BackendLayout.vue')
 
 // 用户端页面
 const HomeView = () => import('../views/HomeView.vue')

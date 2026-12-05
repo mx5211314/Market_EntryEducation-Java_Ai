@@ -15,6 +15,8 @@ export const getCurrentUser = () => {
 }
 
 // 聊天相关接口
+export const getChatServiceStatus = () => request.get('/chat/status', { silentError: true, timeout: 10000 })
+
 export const startSession = (data) => {
   return request.post('/session/create', data)
 }

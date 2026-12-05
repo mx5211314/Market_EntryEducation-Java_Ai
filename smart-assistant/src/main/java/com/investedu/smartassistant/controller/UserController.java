@@ -69,7 +69,7 @@ public class UserController {
         try {
             return Integer.valueOf(text);
         } catch (NumberFormatException e) {
-            throw new RuntimeException("年龄格式不正确");
+            throw new IllegalArgumentException("年龄格式不正确");
         }
     }
     // 修改密码
@@ -125,7 +125,7 @@ public class UserController {
     private void requireOther(Long userId, String message) {
         User current = authContext.requireAdmin();
         if (current.getId().equals(userId)) {
-            throw new RuntimeException(message);
+            throw new IllegalArgumentException(message);
         }
     }
 }

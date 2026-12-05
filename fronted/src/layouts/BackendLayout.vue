@@ -37,17 +37,21 @@
       <el-container>
         <el-header height="60px">
           <div class="header-content">
+            <button type="button" class="admin-menu-toggle" aria-label="打开后台导航"
+              :aria-expanded="mobileMenuOpen" aria-controls="admin-mobile-navigation" @click="mobileMenuOpen = true">
+              <el-icon :size="22"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg></el-icon>
+            </button>
             <div class="header-title">
               {{ route.meta.title || '管理后台' }}
               <span class="header-sub">{{ subtitle }}</span>
             </div>
             <div class="user-actions">
               <el-dropdown @command="handleCommand">
-                <span class="user-info">
+                <button type="button" class="user-info" aria-label="打开后台账户菜单">
                   <el-avatar :size="30">{{ nickname.slice(0, 1) }}</el-avatar>
                   <span class="nickname">{{ nickname }}</span>
                   <el-icon size="12"><ArrowDown /></el-icon>
-                </span>
+                </button>
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item command="front">返回前台</el-dropdown-item>
@@ -64,11 +68,18 @@
         </el-main>
       </el-container>
     </el-container>
+    <el-drawer v-model="mobileMenuOpen" title="后台导航" size="min(280px, 90vw)" direction="ltr" append-to-body>
+      <nav id="admin-mobile-navigation" class="admin-mobile-navigation" aria-label="后台主导航">
+        <router-link v-for="item in adminNavigation" :key="item.path" :to="item.path"
+          :aria-current="route.path === item.path ? 'page' : undefined" @click="mobileMenuOpen = false">{{ item.label }}</router-link>
+        <router-link to="/" @click="mobileMenuOpen = false">返回前台</router-link>
+      </nav>
+    </el-drawer>
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { Monitor, DataLine, User, Document, Back, ArrowDown, ChatDotRound, Briefcase } from '@element-plus/icons-vue'
@@ -76,6 +87,14 @@ import { Monitor, DataLine, User, Document, Back, ArrowDown, ChatDotRound, Brief
 const router = useRouter()
 const route = useRoute()
 const nickname = ref('管理员')
+const mobileMenuOpen = ref(false)
+const adminNavigation = [
+  { path: '/admin/dashboard', label: '数据看板' },
+  { path: '/admin/users', label: '用户管理' },
+  { path: '/admin/articles', label: '文章管理' },
+  { path: '/admin/content-audit', label: '内容审核' }
+]
+watch(() => route.path, () => { mobileMenuOpen.value = false })
 
 const SUBTITLES = {
   '/admin/dashboard': '平台整体运营数据',
@@ -119,6 +138,9 @@ $green: #67c23a;
 .backend-layout {
   .el-container {
     height: 100vh;
+    height: 100dvh;
+    min-width: 0;
+    min-height: 0;
   }
 
   .el-aside {
@@ -219,18 +241,21 @@ $green: #67c23a;
 
       .user-actions {
         .user-info {
+          border: 0;
+          background: transparent;
+          font: inherit;
           display: flex;
           align-items: center;
           gap: 8px;
           cursor: pointer;
           padding: 5px 10px;
           border-radius: 20px;
-          outline: none;
           transition: background-color 0.3s;
 
           &:hover {
             background-color: rgba(64, 158, 255, 0.08);
           }
+          &:focus-visible { outline: 2px solid #245f9e; outline-offset: 2px; }
 
           :deep(.el-avatar) {
             background: linear-gradient(135deg, $brand, $green);
@@ -251,8 +276,31 @@ $green: #67c23a;
   }
 
   .el-main {
+    min-width: 0;
+    min-height: 0;
     background-color: #f4f6fa;
     padding: 22px 24px 32px;
   }
+}
+.admin-menu-toggle { display: none; }
+.admin-mobile-navigation {
+  display: flex; flex-direction: column; gap: 6px;
+  a { display: flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 8px; color: #303133; font-size: 14px; }
+  a[aria-current="page"] { background: #edf3fa; color: #246bb2; font-weight: 600; }
+  a:focus-visible { outline: 2px solid #245f9e; outline-offset: 2px; }
+}
+@media (max-width: 900px) {
+  .backend-layout {
+    .el-aside { display: none; }
+    .el-header .header-content {
+      padding: 0 12px; gap: 10px;
+      .header-title { flex: 1; min-width: 0; font-size: 16px; white-space: nowrap; }
+      .header-sub, .user-actions .user-info .nickname { display: none; }
+      .user-actions { flex-shrink: 0; }
+    }
+    .el-main { padding: 16px 14px 24px; }
+  }
+  .admin-menu-toggle { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 0; border-radius: 8px; background: #edf3fa; color: #246bb2; flex-shrink: 0; cursor: pointer; }
+  .admin-menu-toggle:focus-visible { outline: 2px solid #245f9e; outline-offset: 2px; }
 }
 </style>

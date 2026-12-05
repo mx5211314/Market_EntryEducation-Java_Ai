@@ -21,13 +21,14 @@ public class WechatService {
     @Value("${wechat.redirect-uri}")
     private String redirectUri;
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate restTemplate = com.investedu.smartassistant.util.HttpClients.bounded();
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
      * 生成微信扫码登录授权 URL
      */
     public String getAuthUrl(String state) {
+        if (appid.isBlank() || secret.isBlank()) throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "微信登录尚未配置");
         String encodedRedirect = URLEncoder.encode(redirectUri, StandardCharsets.UTF_8);
         return "https://open.weixin.qq.com/connect/qrconnect?appid=" + appid
                 + "&redirect_uri=" + encodedRedirect

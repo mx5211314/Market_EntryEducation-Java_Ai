@@ -1,4 +1,6 @@
 app:
+  ai:
+    local-test-mode: true
   data-init:
     enabled: false
 

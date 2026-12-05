@@ -2,8 +2,15 @@ package com.investedu.acceptance;
 
 import com.investedu.smartassistant.SmartAssistantApplication;
 import com.investedu.smartassistant.config.AiConfig;
+import com.investedu.smartassistant.monitoring.ModelUsageService;
+import com.investedu.smartassistant.monitoring.MonitoredChatModel;
+import com.investedu.smartassistant.monitoring.MonitoredEmbeddingModel;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.UserMessage;
 import com.investedu.smartassistant.entity.Article;
+import com.investedu.smartassistant.entity.User;
 import com.investedu.smartassistant.mapper.ArticleMapper;
+import com.investedu.smartassistant.mapper.UserMapper;
 import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
@@ -23,13 +30,13 @@ import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Primary;
 import org.mybatis.spring.annotation.MapperScan;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -52,16 +59,24 @@ public class LocalAcceptanceApplication {
                 "--spring.datasource.password=", "--spring.sql.init.mode=always",
                 "--spring.sql.init.schema-locations=classpath:schema-test.sql", "--app.data-init.enabled=false",
                 "--jwt.secret=local-browser-acceptance-only-no-production-access",
+                "--app.ai.local-test-mode=true",
                 "--langchain4j.open-ai.chat-model.base-url=http://127.0.0.1:1/v1",
                 "--milvus.host=127.0.0.1", "--milvus.port=1",
                 "--elasticsearch.host=127.0.0.1", "--elasticsearch.port=1", "--rerank.enabled=false");
     }
 
     @Bean
-    ChatLanguageModel chatLanguageModel() {
-        ChatLanguageModel model = mock(ChatLanguageModel.class);
-        when(model.generate(anyString())).thenAnswer(invocation -> reply(invocation.getArgument(0)));
-        return model;
+    ChatLanguageModel chatLanguageModel(ModelUsageService usage) {
+        ChatLanguageModel model = messages -> {
+            try {
+                String prompt = ((UserMessage) messages.get(0)).singleText();
+                return Response.from(AiMessage.from(reply(prompt)));
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("本地验收等待中断", error);
+            }
+        };
+        return new MonitoredChatModel(model, usage);
     }
 
     private String reply(String prompt) throws InterruptedException {
@@ -90,8 +105,8 @@ public class LocalAcceptanceApplication {
     }
 
     @Bean
-    EmbeddingModel embeddingModel() {
-        return segments -> Response.from(segments.stream().map(segment -> VECTOR).toList());
+    EmbeddingModel embeddingModel(ModelUsageService usage) {
+        return new MonitoredEmbeddingModel(segments -> Response.from(segments.stream().map(segment -> VECTOR).toList()), usage);
     }
 
     @Bean
@@ -112,7 +127,7 @@ public class LocalAcceptanceApplication {
     }
 
     @Bean
-    ApplicationRunner acceptanceFixture(ArticleMapper mapper) {
+    ApplicationRunner acceptanceFixture(ArticleMapper mapper, UserMapper users, PasswordEncoder passwords) {
         return args -> {
             Article article = new Article();
             article.setId(1L);
@@ -123,6 +138,15 @@ public class LocalAcceptanceApplication {
             article.setReadCount(0);
             article.setPublishedAt(LocalDateTime.now());
             mapper.insert(article);
+            // 仅供独立 H2 空库中的后台界面验收，不进入正式应用。
+            User admin = new User();
+            admin.setUsername("local_acceptance_admin");
+            admin.setPassword(passwords.encode("LocalAdminTest2026!"));
+            admin.setNickname("本地后台验收");
+            admin.setRole("ADMIN");
+            admin.setStatus(1);
+            admin.setCreatedAt(LocalDateTime.now());
+            users.insert(admin);
             System.out.println("本地验收已启动：http://127.0.0.1:8081；H2 空库；模型和检索为本地替身。");
         };
     }

@@ -104,7 +104,7 @@ class SmartAssistantApplicationTests {
         Assertions.assertNotEquals(original.getId(), replacement.getId());
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/user/study/stats")
                         .header("Authorization", "Bearer " + token))
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isUnauthorized());
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/auth/me")
                         .header("Authorization", "Bearer " + jwtUtil.generateToken(replacement.getId(), replacement.getUsername())))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
@@ -123,7 +123,7 @@ class SmartAssistantApplicationTests {
         Assertions.assertFalse(jwtUtil.validateToken(legacy));
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/user/study/stats")
                         .header("Authorization", "Bearer " + legacy))
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isUnauthorized());
         var login = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/auth/login")
                         .contentType("application/json")
                         .content("{\"username\":\"" + user.getUsername() + "\",\"password\":\"test-password\"}"))
@@ -135,7 +135,7 @@ class SmartAssistantApplicationTests {
         userMapper.updateById(user);
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/user/study/stats")
                         .header("Authorization", "Bearer " + token))
-                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isUnauthorized());
     }
 
     @Test
@@ -466,6 +466,31 @@ class SmartAssistantApplicationTests {
     @AfterEach
     void clearSecurityContext() {
         SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void modelStatusRequiresAuthenticationAndUsageIsAdminOnly() throws Exception {
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/chat/status"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isUnauthorized());
+        User user = activeUser("model-status-user-");
+        String userToken = jwtUtil.generateToken(user.getId(), user.getUsername());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/chat/status")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().string("Cache-Control", "no-store"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.mode").value("LOCAL_TEST"))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.models").doesNotExist());
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/admin/model/status")
+                        .header("Authorization", "Bearer " + userToken))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+        User admin = activeUser("model-status-admin-");
+        admin.setRole("ADMIN");
+        userMapper.updateById(admin);
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/admin/model/status")
+                        .header("Authorization", "Bearer " + jwtUtil.generateToken(admin.getId(), admin.getUsername())))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.models.length()").value(2))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.quota.status").value("NOT_CONNECTED"));
     }
 
 }

@@ -30,7 +30,7 @@ public class HybridRetriever {
 
     private static final Logger log = LoggerFactory.getLogger(HybridRetriever.class);
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate restTemplate = com.investedu.smartassistant.util.HttpClients.bounded();
 
     @Autowired
     private EmbeddingModel embeddingModel;

@@ -1,0 +1,116 @@
+server:
+  port: 8081
+  shutdown: graceful
+  forward-headers-strategy: framework
+  error:
+    include-message: never
+    include-stacktrace: never
+  servlet:
+    session:
+      cookie:
+        http-only: true
+        secure: ${COOKIE_SECURE:true}
+        same-site: lax
+spring:
+  autoconfigure:
+    exclude: org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
+  lifecycle:
+    timeout-per-shutdown-phase: 35s
+  datasource:
+    url: ${DB_URL:jdbc:mysql://db:3306/invest_edu?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=utf8}
+    username: ${DB_USERNAME:invest_edu}
+    password: ${DB_PASSWORD:}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:12}
+      minimum-idle: 2
+      connection-timeout: 5000
+      validation-timeout: 3000
+  sql:
+    init:
+      mode: never
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
+  jpa:
+    open-in-view: false
+app:
+  frontend-url: ${FRONTEND_URL:}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:${FRONTEND_URL:}}
+  upload-dir: ${UPLOAD_DIR:/app/uploads}
+  data-init:
+    enabled: ${DATA_INIT_ENABLED:false}
+  ai:
+    local-test-mode: false
+  chat:
+    workers: ${CHAT_WORKERS:8}
+    queue-capacity: 8
+  limits:
+    ai-concurrency: ${AI_CONCURRENCY:8}
+    ai-per-minute: ${AI_PER_MINUTE:20}
+    auth-per-minute: ${AUTH_PER_MINUTE:20}
+jwt:
+  secret: ${JWT_SECRET:}
+  expiration: ${JWT_EXPIRATION:86400000}
+langchain4j:
+  open-ai:
+    chat-model:
+      api-key: ${DASHSCOPE_API_KEY:}
+      base-url: ${CHAT_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+      model-name: ${CHAT_MODEL:}
+      timeout: 45s
+      max-tokens: 2048
+      temperature: 0.1
+  dashscope:
+    embedding-model:
+      api-key: ${DASHSCOPE_API_KEY:}
+      model-name: ${EMBEDDING_MODEL:text-embedding-v1}
+      dimensions: ${EMBEDDING_DIMENSIONS:1024}
+milvus:
+  host: ${MILVUS_HOST:milvus}
+  port: ${MILVUS_PORT:19530}
+  collection-name: ${MILVUS_COLLECTION:investment_edu_v1}
+elasticsearch:
+  host: ${ELASTICSEARCH_HOST:elasticsearch}
+  port: ${ELASTICSEARCH_PORT:9200}
+  index-name: ${ELASTICSEARCH_INDEX:investment_edu_v1}
+rerank:
+  enabled: ${RERANK_ENABLED:false}
+  api-key: ${RERANK_API_KEY:}
+  base-url: ${RERANK_BASE_URL:http://127.0.0.1:8000/v1/rerank}
+  model: ${RERANK_MODEL:BAAI/bge-reranker-v2-m3}
+github:
+  client-id: ${GITHUB_CLIENT_ID:}
+  client-secret: ${GITHUB_CLIENT_SECRET:}
+  redirect-uri: ${GITHUB_REDIRECT_URI:${FRONTEND_URL:}/api/oauth/github/callback}
+wechat:
+  appid: ${WECHAT_APPID:}
+  secret: ${WECHAT_SECRET:}
+  redirect-uri: ${WECHAT_REDIRECT_URI:${FRONTEND_URL:}/api/wechat/callback}
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.nologging.NoLoggingImpl
+  global-config:
+    db-config:
+      id-type: auto
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+logging:
+  level:
+    root: INFO
+    dev.langchain4j: WARN
+    org.springframework.web: WARN

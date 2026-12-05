@@ -12,6 +12,9 @@ import java.util.Map;
 
 @Service
 public class ChatAnalysisService {
+    private record CachedAnalysis(List<Long> ids, long at, Map<String, Object> result) {}
+    private final java.util.concurrent.ConcurrentHashMap<String, CachedAnalysis> cache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Object[] locks = java.util.stream.IntStream.range(0, 32).mapToObj(index -> new Object()).toArray();
 
     @Autowired
     private ChatLanguageModel chatLanguageModel;
@@ -39,6 +42,7 @@ public class ChatAnalysisService {
      * @return 分析结果 Map
      */
     public Map<String, Object> analyzeSession(String sessionId) {
+        synchronized (locks[Math.floorMod(sessionId.hashCode(), locks.length)]) {
         // 获取会话中用户的最后几条消息
         List<ChatMessage> messages = chatMessageMapper.selectList(
             new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<ChatMessage>()
@@ -51,6 +55,11 @@ public class ChatAnalysisService {
         if (messages.isEmpty()) {
             return createDefaultAnalysis();
         }
+        List<Long> ids = messages.stream().map(ChatMessage::getId).toList();
+        long now = System.nanoTime();
+        CachedAnalysis previous = cache.get(sessionId);
+        if (previous != null && previous.ids.equals(ids) && now - previous.at < 600_000_000_000L)
+            return new HashMap<>(previous.result);
 
         // 拼接用户消息
         StringBuilder userContent = new StringBuilder();
@@ -60,10 +69,15 @@ public class ChatAnalysisService {
 
         try {
             String response = chatLanguageModel.generate(ANALYSIS_PROMPT + userContent.toString());
-            return parseAnalysisResponse(response);
+            Map<String, Object> result = parseAnalysisResponse(response);
+            if (Boolean.TRUE.equals(result.get("available"))) {
+                if (cache.size() >= 512 && !cache.containsKey(sessionId)) cache.remove(cache.keySet().iterator().next());
+                cache.put(sessionId, new CachedAnalysis(ids, now, new HashMap<>(result)));
+            }
+            return result;
         } catch (Exception e) {
-            e.printStackTrace();
             return createDefaultAnalysis();
+        }
         }
     }
 
@@ -108,18 +122,19 @@ public class ChatAnalysisService {
             // 使用 Jackson 解析（Spring Boot 自带）
             com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
             Map<String, Object> parsed = mapper.readValue(jsonStr, Map.class);
+            if (!(parsed.get("primaryEmotion") instanceof String emotion) || emotion.isBlank()) return createDefaultAnalysis();
 
             if (parsed.containsKey("primaryEmotion")) {
                 result.put("primaryEmotion", parsed.get("primaryEmotion"));
             }
             if (parsed.containsKey("emotionScore")) {
-                result.put("emotionScore", ((Number) parsed.get("emotionScore")).intValue());
+                result.put("emotionScore", Math.max(0, Math.min(100, ((Number) parsed.get("emotionScore")).intValue())));
             }
             if (parsed.containsKey("isNegative")) {
                 result.put("isNegative", (Boolean) parsed.get("isNegative"));
             }
             if (parsed.containsKey("riskLevel")) {
-                result.put("riskLevel", ((Number) parsed.get("riskLevel")).intValue());
+                result.put("riskLevel", Math.max(0, Math.min(3, ((Number) parsed.get("riskLevel")).intValue())));
             }
             if (parsed.containsKey("riskDescription")) {
                 result.put("riskDescription", (String) parsed.get("riskDescription"));
@@ -130,9 +145,9 @@ public class ChatAnalysisService {
             if (parsed.containsKey("improvementSuggestions")) {
                 result.put("improvementSuggestions", parsed.get("improvementSuggestions"));
             }
+            result.put("available", true);
         } catch (Exception e) {
-            // 解析失败时返回默认值
-            e.printStackTrace();
+            return createDefaultAnalysis();
         }
 
         return result;
@@ -143,12 +158,13 @@ public class ChatAnalysisService {
      */
     public Map<String, Object> createDefaultAnalysis() {
         Map<String, Object> result = new HashMap<>();
-        result.put("primaryEmotion", "平静");
+        result.put("available", false);
+        result.put("primaryEmotion", "");
         result.put("emotionScore", 50);
         result.put("isNegative", false);
         result.put("riskLevel", 0);
-        result.put("riskDescription", "情绪状态平稳");
-        result.put("suggestion", "保持当前的投资心态，继续学习成长");
+        result.put("riskDescription", "尚未完成分析");
+        result.put("suggestion", "暂未获得分析结果，请稍后重试");
         result.put("improvementSuggestions", java.util.Arrays.asList("定期复盘", "持续学习", "理性决策"));
         return result;
     }

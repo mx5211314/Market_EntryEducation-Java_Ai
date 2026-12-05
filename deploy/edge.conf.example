@@ -1,0 +1,24 @@
+# 放在宿主机 Nginx 的 http 配置内，替换域名和证书路径。
+server {
+    listen 80;
+    server_name study.example.com;
+    return 301 https://$host$request_uri;
+}
+server {
+    listen 443 ssl;
+    server_name study.example.com;
+    ssl_certificate /etc/letsencrypt/live/study.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/study.example.com/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    client_max_body_size 6m;
+    add_header Strict-Transport-Security 'max-age=31536000' always;
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 200s;
+        proxy_buffering off;
+    }
+}

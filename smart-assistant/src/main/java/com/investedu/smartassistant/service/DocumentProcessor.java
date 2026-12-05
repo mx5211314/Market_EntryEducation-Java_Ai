@@ -10,6 +10,8 @@ import org.springframework.stereotype.Service;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -43,15 +45,19 @@ public class DocumentProcessor {
     private static final Pattern PAGE_BREAK_PATTERN = Pattern.compile("\\f|\\n\\s*\\n\\s*第\\d+页");
 
     public List<TextSegment> loadAndSplit(File file, Map<String, String> baseMetadata) throws IOException {
-        String text;
-        if (file.getName().endsWith(".pdf")) {
-            PDDocument pdDoc = PDDocument.load(file);
-            text = new PDFTextStripper().getText(pdDoc);
-            pdDoc.close();
-        } else {
-            text = new String(Files.readAllBytes(file.toPath()));
+        try (InputStream input = Files.newInputStream(file.toPath())) {
+            return loadAndSplit(input, file.getName(), baseMetadata);
         }
-        return split(text, file.getName(), baseMetadata);
+    }
+
+    public List<TextSegment> loadAndSplit(InputStream input, String filename, Map<String, String> baseMetadata) throws IOException {
+        String text;
+        if (filename.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
+            try (PDDocument pdf = PDDocument.load(input)) { text = new PDFTextStripper().getText(pdf); }
+        } else {
+            text = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        return split(text, filename, baseMetadata);
     }
 
     /**

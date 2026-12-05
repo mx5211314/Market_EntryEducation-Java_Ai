@@ -4,7 +4,7 @@
       <el-header height="60px">
         <div class="header-content">
           <router-link to="/" class="logo" aria-label="入市学习助手首页">
-            <el-icon size="24" color="#409eff"><Monitor /></el-icon>
+            <el-icon size="24" color="var(--primary-color)"><Monitor /></el-icon>
             <span>入市学习助手</span>
           </router-link>
           <el-menu
@@ -44,7 +44,7 @@
           <router-link v-else to="/auth/login" class="login-link">登录</router-link>
           <button type="button" class="mobile-menu-toggle" aria-label="打开导航菜单"
             :aria-expanded="mobileMenuOpen" aria-controls="mobile-navigation" @click="mobileMenuOpen = true">
-            <el-icon :size="22"><Menu /></el-icon>
+            <el-icon :size="22"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg></el-icon>
           </button>
         </div>
       </el-header>
@@ -72,10 +72,10 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
-import { Monitor, Menu } from '@element-plus/icons-vue'
+import { Monitor } from '@element-plus/icons-vue'
 import { useSuitabilityStore } from '@/stores/suitability'
 
 const router = useRouter()
@@ -93,7 +93,7 @@ const navigation = [
 
 // 这几个页面自己控制内边距和背景，el-main 再套一层灰底会显得没铺满浏览器
 const isFullBleed = computed(() =>
-  route.path === '/' || route.path === '/chat' || route.path.startsWith('/knowledge')
+  ['/', '/chat', '/assessment', '/diary'].includes(route.path) || route.path.startsWith('/knowledge')
 )
 
 const isLoggedIn = ref(false)
@@ -120,7 +120,9 @@ watch(() => sessionStorage.getItem('token'), (newToken) => {
 
 onMounted(() => {
   updateUserInfo()
+  window.addEventListener('profile-updated', updateUserInfo)
 })
+onBeforeUnmount(() => { window.removeEventListener('profile-updated', updateUserInfo) })
 
 watch(() => route.path, (newPath) => {
   mobileMenuOpen.value = false
@@ -152,6 +154,13 @@ const handleCommand = (command) => {
 
 <style scoped lang="scss">
 .frontend-layout {
+  --el-color-primary: #337ecc;
+  --el-color-primary-light-3: #70a5da;
+  --el-color-primary-light-5: #99bee5;
+  --el-color-primary-light-7: #c2d8ee;
+  --el-color-primary-light-8: #d6e4f2;
+  --el-color-primary-light-9: #edf3fa;
+  --el-color-primary-dark-2: #246bb2;
   .el-container {
     height: 100vh;
     height: 100dvh;
@@ -182,7 +191,7 @@ const handleCommand = (command) => {
         gap: 10px;
         font-size: 20px;
         font-weight: bold;
-        color: #409eff;
+        color: var(--primary-color);
         white-space: nowrap;
       }
 

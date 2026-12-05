@@ -12,6 +12,8 @@ import org.springframework.util.StringUtils;
 import java.time.LocalDateTime;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class UserService {
@@ -32,22 +34,27 @@ public class UserService {
      */
     public User register(String username, String password, String nickname, String phone) {
         if (username == null || username.trim().isEmpty()) {
-            throw new RuntimeException("用户名不能为空");
+            throw new IllegalArgumentException("用户名不能为空");
         }
-        if (password == null || password.length() < 6) {
-            throw new RuntimeException("密码至少6位");
+        username = username.trim();
+        if (username.length() < 3 || username.length() > 50) {
+            throw new IllegalArgumentException("用户名长度为 3 至 50 个字符");
+        }
+        if (nickname != null && nickname.length() > 50) throw new IllegalArgumentException("昵称不能超过 50 个字符");
+        if (password == null || password.length() < 6 || password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+            throw new IllegalArgumentException("密码至少6位，且 UTF-8 长度不能超过72字节");
         }
         if (phone != null && !phone.isEmpty()) {
             if (!PHONE_PATTERN.matcher(phone).matches()) {
-                throw new RuntimeException("手机号格式不正确");
+                throw new IllegalArgumentException("手机号格式不正确");
             }
             if (userMapper.countByPhone(phone) > 0) {
-                throw new RuntimeException("手机号已被注册");
+                throw new IllegalArgumentException("手机号已被注册");
             }
         }
 
         if (userMapper.countByUsername(username) > 0) {
-            throw new RuntimeException("用户名已存在");
+            throw new IllegalArgumentException("用户名已存在");
         }
 
         User user = new User();
@@ -66,6 +73,11 @@ public class UserService {
      * 登录：支持用户名或手机号
      */
     public User login(String account, String password) {
+        if (account == null || account.isBlank() || password == null || password.isBlank()
+                || password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "用户名/手机号或密码错误");
+        }
+        account = account.trim();
         User user = null;
         if (account != null && account.matches("^1[3-9]\\d{9}$")) {
             user = userMapper.findByPhone(account);
@@ -74,10 +86,10 @@ public class UserService {
         }
 
         if (user == null || !passwordEncoder.matches(password, user.getPassword())) {
-            throw new RuntimeException("用户名/手机号或密码错误");
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "用户名/手机号或密码错误");
         }
         if (user.getStatus() == 0) {
-            throw new RuntimeException("账号已被禁用，请联系管理员");
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "账号已被禁用，请联系管理员");
         }
         return user;
     }
@@ -95,7 +107,7 @@ public class UserService {
      */
     public void updateProfile(Long id, String nickname, String gender, Integer age, String signature, String phone, String avatar) {
         User user = userMapper.selectById(id);
-        if (user == null) throw new RuntimeException("用户不存在");
+        if (user == null) throw new IllegalArgumentException("用户不存在");
 
         if (nickname != null && !nickname.isEmpty()) user.setNickname(nickname);
         if (gender != null) user.setGender(gender);
@@ -104,10 +116,10 @@ public class UserService {
         if (avatar != null) user.setAvatar(avatar);
         if (phone != null) {
             if (!phone.isEmpty() && !PHONE_PATTERN.matcher(phone).matches()) {
-                throw new RuntimeException("手机号格式不正确");
+                throw new IllegalArgumentException("手机号格式不正确");
             }
             if (!phone.equals(user.getPhone()) && userMapper.countByPhone(phone) > 0) {
-                throw new RuntimeException("手机号已被使用");
+                throw new IllegalArgumentException("手机号已被使用");
             }
             user.setPhone(phone);
         }
@@ -117,11 +129,11 @@ public class UserService {
 
     public void updatePassword(Long id, String oldPassword, String newPassword) {
         User user = userMapper.selectById(id);
-        if (user == null || !passwordEncoder.matches(oldPassword, user.getPassword())) {
-            throw new RuntimeException("旧密码不正确");
+        if (user == null || oldPassword == null || !passwordEncoder.matches(oldPassword, user.getPassword())) {
+            throw new IllegalArgumentException("旧密码不正确");
         }
-        if (newPassword == null || newPassword.length() < 6) {
-            throw new RuntimeException("新密码至少6位");
+        if (newPassword == null || newPassword.length() < 6 || newPassword.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+            throw new IllegalArgumentException("新密码至少6位，且 UTF-8 长度不能超过72字节");
         }
         user.setPassword(passwordEncoder.encode(newPassword));
         userMapper.updateById(user);
@@ -142,30 +154,30 @@ public class UserService {
     }
 
     public void updateUserRole(Long userId, String role) {
-        if (!"ADMIN".equals(role) && !"USER".equals(role)) throw new RuntimeException("角色不合法");
+        if (!"ADMIN".equals(role) && !"USER".equals(role)) throw new IllegalArgumentException("角色不合法");
         User user = userMapper.selectById(userId);
-        if (user == null) throw new RuntimeException("用户不存在");
+        if (user == null) throw new IllegalArgumentException("用户不存在");
         // 平台必须留人能进后台，降掉最后一个管理员就没人能改回来了
         if ("ADMIN".equals(user.getRole()) && "USER".equals(role) && countAdmins() <= 1) {
-            throw new RuntimeException("至少要保留一个管理员");
+            throw new IllegalArgumentException("至少要保留一个管理员");
         }
         user.setRole(role);
         userMapper.updateById(user);
     }
 
     public void updateUserStatus(Long userId, Integer status) {
-        if (status == null || (status != 0 && status != 1)) throw new RuntimeException("状态不合法");
+        if (status == null || (status != 0 && status != 1)) throw new IllegalArgumentException("状态不合法");
         User user = userMapper.selectById(userId);
-        if (user == null) throw new RuntimeException("用户不存在");
+        if (user == null) throw new IllegalArgumentException("用户不存在");
         user.setStatus(status);
         userMapper.updateById(user);
     }
 
     public void deleteUser(Long userId) {
         User user = userMapper.selectById(userId);
-        if (user == null) throw new RuntimeException("用户不存在");
+        if (user == null) throw new IllegalArgumentException("用户不存在");
         if ("ADMIN".equals(user.getRole()) && countAdmins() <= 1) {
-            throw new RuntimeException("至少要保留一个管理员");
+            throw new IllegalArgumentException("至少要保留一个管理员");
         }
         userMapper.deleteById(userId);
     }

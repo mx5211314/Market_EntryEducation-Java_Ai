@@ -8,21 +8,22 @@
       <el-button text bg @click="router.push('/knowledge')">去知识库找文章</el-button>
     </div>
 
-    <div v-if="loadError" class="load-error" role="alert">
-      <p>{{ loadError.needsLogin ? '登录状态已失效' : '收藏加载失败' }}</p>
-      <span>{{ loadError.needsLogin ? '登录后即可继续查看收藏文章。' : favorites.length ? '已保留上次加载的收藏，请重新加载后再试。' : '请检查网络连接，然后重新加载。' }}</span>
-      <el-button v-if="loadError.needsLogin" type="primary" @click="loginToRead">去登录</el-button>
-      <el-button :loading="loading" @click="loadFavorites(requestedPage)">重新加载</el-button>
-    </div>
-    <div class="fav-list" v-loading="loading">
+    <AsyncPageState v-if="loadError" :compact="!!favorites.length" type="error" :title="loadError.needsLogin ? '登录状态已失效' : '收藏加载失败'"
+      :description="loadError.needsLogin ? '登录后即可继续查看收藏文章。' : favorites.length ? '已保留上次加载的收藏，请重新加载后再试。' : '请检查网络连接，然后重新加载。'"
+      action-label="重新加载" :secondary-label="loadError.needsLogin ? '去登录' : ''" :loading="loading"
+      @action="loadFavorites(requestedPage)" @secondary="loginToRead" />
+    <AsyncPageState v-if="loading && !favorites.length" type="loading" title="正在加载收藏" description="收藏的文章马上就会显示。" />
+    <div v-if="favorites.length" class="fav-list" v-loading="loading" :aria-busy="loading">
       <div
         v-for="item in favorites"
         :key="item.id"
         class="fav-card"
-        :class="{ gone: !item.available }"
-        @click="goDetail(item)">
+        :class="{ gone: !item.available }">
         <div class="fav-info">
-          <div class="fav-title">
+          <router-link v-if="item.available" class="fav-title fav-link" :to="'/knowledge/' + item.articleId">
+            {{ item.title || '查看文章' }}
+          </router-link>
+          <div v-else class="fav-title">
             {{ item.title || '文章已被删除' }}
             <el-tag v-if="!item.available" size="small" type="info" effect="plain">不可查看</el-tag>
           </div>
@@ -32,11 +33,11 @@
             <span class="fav-time">收藏于 {{ shortDate(item.createdAt) }}</span>
           </div>
         </div>
-        <el-button type="danger" size="small" text bg @click.stop="unfavorite(item)">取消收藏</el-button>
+        <el-button class="remove-favorite" type="danger" size="small" text bg :loading="removing.has(item.articleId)" :aria-label="'取消收藏：' + (item.title || '已删除文章')" @click="unfavorite(item)">取消收藏</el-button>
       </div>
-
-      <el-empty v-if="!loading && !loadError && !favorites.length" description="还没有收藏，去知识库挑几篇看看" />
     </div>
+    <AsyncPageState v-else-if="!loading && !loadError" type="empty" title="还没有收藏" description="把想继续阅读的文章加入收藏，就能在这里找到。"
+      action-label="去知识库" @action="router.push('/knowledge')" />
 
     <div class="pager" v-if="total > pageSize">
       <el-pagination
@@ -53,6 +54,7 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import AsyncPageState from '@/components/AsyncPageState.vue'
 import { getFavoriteList, removeFavorite } from '@/api/frontend'
 
 const router = useRouter()
@@ -60,6 +62,7 @@ const favorites = ref([])
 const loading = ref(true)
 const loadError = ref(null)
 const requestedPage = ref(1)
+const removing = ref(new Set())
 let favoriteRequest = 0
 
 const loginToRead = () => {
@@ -105,12 +108,16 @@ const changePage = (p) => {
 }
 
 const unfavorite = async (item) => {
+  if (removing.value.has(item.articleId)) return
+  removing.value.add(item.articleId)
   try {
     await removeFavorite(item.articleId)
     ElMessage.success('已取消收藏')
-    loadFavorites()
+    await loadFavorites()
   } catch (e) {
     // 拦截器已提示原因
+  } finally {
+    removing.value.delete(item.articleId)
   }
 }
 
@@ -133,12 +140,7 @@ onBeforeUnmount(() => { favoriteRequest++ })
   max-width: 860px;
   margin: 0 auto;
 }
-.load-error {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
-  margin-bottom: 16px; padding: 16px; border: 1px solid #e6d5b2; border-radius: 12px; background: #fffaf0;
-  p { width: 100%; color: #805c20; font-weight: 600; }
-  span { flex: 1; min-width: 180px; font-size: 14px; line-height: 1.7; color: #606266; }
-}
+.async-page-state + .fav-list { margin-top: 16px; }
 
 .page-head {
   display: flex;
@@ -172,19 +174,18 @@ onBeforeUnmount(() => { favoriteRequest++ })
   gap: 12px;
 }
 .fav-card {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 14px;
   padding: 16px 18px;
   background: #fff;
   border-radius: 14px;
-  box-shadow: 0 2px 12px rgba(31, 45, 61, 0.06);
-  cursor: pointer;
-  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.3s;
+  border: 1px solid var(--surface-border);
+  transition: border-color 0.2s ease;
 
   &:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 8px 20px rgba(64, 158, 255, 0.12);
+    border-color: var(--primary-color);
   }
 
   &.gone {
@@ -195,8 +196,7 @@ onBeforeUnmount(() => { favoriteRequest++ })
     }
 
     &:hover {
-      transform: none;
-      box-shadow: 0 2px 12px rgba(31, 45, 61, 0.06);
+      border-color: var(--surface-border);
     }
   }
 }
@@ -207,20 +207,23 @@ onBeforeUnmount(() => { favoriteRequest++ })
 }
 
 .fav-title {
-  display: flex;
+  display: block;
   align-items: center;
   gap: 8px;
   font-size: 15.5px;
   font-weight: 600;
   color: #1f2329;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
+.fav-link::after { content: ''; position: absolute; inset: 0; border-radius: 14px; }
+.fav-link:focus-visible { outline: none; }
+.fav-link:focus-visible::after { outline: 2px solid var(--primary-hover); outline-offset: 3px; }
+.remove-favorite { position: relative; z-index: 1; flex-shrink: 0; }
 .fav-summary {
   margin: 6px 0 8px;
   font-size: 13px;
-  color: #909399;
+  color: var(--ink-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -233,7 +236,7 @@ onBeforeUnmount(() => { favoriteRequest++ })
 
   .fav-time {
     font-size: 12.5px;
-    color: #b7bcc6;
+    color: var(--ink-muted);
   }
 }
 
@@ -241,6 +244,13 @@ onBeforeUnmount(() => { favoriteRequest++ })
   display: flex;
   justify-content: center;
   padding: 20px 0 6px;
+}
+@media (max-width: 768px) {
+  .page-head { flex-wrap: wrap; }
+  .fav-card { flex-wrap: wrap; padding: 16px; }
+  .fav-info { flex-basis: 100%; }
+  .fav-meta { flex-wrap: wrap; }
+  .remove-favorite { min-height: 44px; margin-left: auto; }
 }
 </style>
 

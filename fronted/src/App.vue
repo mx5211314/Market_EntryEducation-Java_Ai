@@ -19,27 +19,47 @@
   box-sizing: border-box;
 }
 
-/* 平滑滚动 */
+/* 平滑滚动，同时尊重系统的减少动态效果设置。 */
 html {
   scroll-behavior: smooth;
 }
 
-/* Element Plus 全局样式覆盖 */
-.el-button {
-  transition: all 0.3s ease;
+/* 统一键盘焦点样式；不要让悬停动画移动控件或掩盖禁用态。 */
+:focus-visible {
+  outline: 2px solid #245f9e;
+  outline-offset: 3px;
 }
 
-.el-button:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+.el-button {
+  min-height: var(--control-height, 40px);
+  border-radius: var(--radius-md, 8px);
+  transition: color 0.18s ease, background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.el-input__wrapper, .el-select__wrapper { min-height: var(--control-height, 40px); border-radius: var(--radius-md, 8px); }
+
+@media (max-width: 768px) {
+  .el-button, .el-input__wrapper, .el-select__wrapper { min-height: var(--control-height-touch, 44px); }
+}
+
+.el-button:hover:not(:disabled) {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
 }
 
 .el-card {
-  transition: all 0.3s ease;
+  transition: box-shadow 0.18s ease, border-color 0.18s ease;
 }
 
-.el-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 </style>

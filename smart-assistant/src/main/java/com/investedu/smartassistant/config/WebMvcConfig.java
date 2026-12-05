@@ -15,8 +15,8 @@ public class WebMvcConfig implements WebMvcConfigurer {
 
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
-        String absolute = new File(uploadDir).getAbsolutePath() + File.separator;
         registry.addResourceHandler("/uploads/**")
-                .addResourceLocations("file:" + absolute);
+                .addResourceLocations(new File(uploadDir).getAbsoluteFile().toURI().toString().replaceAll("/?$", "/"))
+                .setCacheControl(org.springframework.http.CacheControl.maxAge(java.time.Duration.ofDays(7)).cachePublic());
     }
 }

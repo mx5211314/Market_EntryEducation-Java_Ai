@@ -25,11 +25,9 @@
           <div class="intro-card">
             <div class="intro-icon">📊</div>
             <h2>{{ latest?.exists ? '重新评估您的风险承受能力' : '开始您的风险承受能力评估' }}</h2>
-            <div v-if="questionsLoading" class="question-state" role="status">正在加载测评题目…</div>
-            <div v-else-if="questionsError" class="question-state" role="alert">
-              <p>{{ questionsError }}</p>
-              <button type="button" class="ghost-btn" @click="loadQuestions">重新加载题库</button>
-            </div>
+            <AsyncPageState v-if="questionsLoading" type="loading" title="正在加载测评题目" description="载入后即可开始或继续未完成的测评。" />
+            <AsyncPageState v-else-if="questionsError" type="error" title="测评题目暂不可用" :description="questionsError"
+              action-label="重新加载" @action="loadQuestions" />
             <template v-else>
             <p class="intro-desc">
               共 {{ questions.length }} 道题，约 2 分钟完成。请按自身真实情况作答，结果用于了解风险承受程度。
@@ -193,7 +191,7 @@
               <span class="block-note">得分率越高，可承受的风险越大</span>
             </div>
             <div class="radar-wrap">
-              <div ref="radarRef" class="radar-chart"></div>
+              <div ref="radarRef" class="radar-chart" aria-hidden="true"></div>
               <div class="dim-list">
                 <div v-for="d in result.dimensions" :key="d.name" class="dim-item">
                   <div class="dim-head">
@@ -207,6 +205,7 @@
                 </div>
               </div>
             </div>
+            <p class="chart-summary">{{ dimensionSummary }}</p>
           </div>
 
           <!-- 五级刻度尺：让用户看到自己在整条风险谱上的位置 -->
@@ -245,18 +244,18 @@
           <div class="result-block" v-if="(result.recommendCategories || []).length">
             <div class="block-title">为您推荐的学习路径</div>
             <div class="path-list">
-              <div
+              <button type="button"
                 v-for="(cat, i) in result.recommendCategories"
                 :key="cat"
                 class="path-item"
                 @click="goKnowledge(cat)">
                 <span class="path-index">{{ i + 1 }}</span>
-                <div class="path-main">
+                <span class="path-main">
                   <span class="path-name">{{ cat }}</span>
                   <span class="path-desc">{{ PATH_DESC[cat] || '结合您的风险等级，优先阅读该分类文章' }}</span>
-                </div>
+                </span>
                 <el-icon class="path-arrow"><ArrowRight /></el-icon>
-              </div>
+              </button>
             </div>
           </div>
 
@@ -287,7 +286,6 @@ import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowRight, Tickets, Clock, Lock, Select, ChatDotRound, Document } from '@element-plus/icons-vue'
-import * as echarts from 'echarts'
 import {
   getAssessmentQuestions,
   getAssessmentLatest,
@@ -295,6 +293,7 @@ import {
   submitAssessment
 } from '@/api/frontend'
 import { useSuitabilityStore } from '@/stores/suitability'
+import AsyncPageState from '@/components/AsyncPageState.vue'
 
 const router = useRouter()
 const suitability = useSuitabilityStore()
@@ -329,6 +328,16 @@ const answers = ref([])
 const current = ref(0)
 const submitting = ref(false)
 const result = ref({})
+const dimensionSummary = computed(() => {
+  const dimensions = (Array.isArray(result.value.dimensions) ? result.value.dimensions : [])
+    .filter(dimension => dimension?.percent != null && Number.isFinite(Number(dimension.percent)))
+  if (!dimensions.length) return '暂无可用的维度分数。'
+  const highest = Math.max(...dimensions.map(dimension => Number(dimension.percent)))
+  const lowest = Math.min(...dimensions.map(dimension => Number(dimension.percent)))
+  if (highest === lowest) return '各维度得分率均为 ' + highest + '%。各维度的解释见上方。'
+  const namesAt = percent => dimensions.filter(dimension => Number(dimension.percent) === percent).map(dimension => dimension.name).join('、')
+  return namesAt(highest) + '得分率最高（' + highest + '%），' + namesAt(lowest) + '最低（' + lowest + '%）。各维度的解释见上方。'
+})
 const latest = ref(null)
 const history = ref([])
 const showMissing = ref(false)
@@ -400,6 +409,7 @@ const discardProgress = () => {
 watch([answers, current], persistProgress, { deep: true, flush: 'sync' })
 const radarRef = ref(null)
 let radarChart = null
+let radarRenderRequest = 0
 
 const currentQuestion = computed(() => questions.value[current.value] || { text: '', options: [] })
 const progressPercent = computed(() => {
@@ -438,10 +448,14 @@ const dimClass = (percent) => {
 }
 
 // 雷达图放在结果页，切回答题页时要销毁，否则第二次渲染会挂在已卸载的 DOM 上
-const renderRadar = () => {
+const renderRadar = async () => {
   const dims = result.value.dimensions || []
   if (!radarRef.value || !dims.length) return
-  if (!radarChart) radarChart = echarts.init(radarRef.value)
+  const requestId = ++radarRenderRequest
+  // 只有进入展示测评结果的阶段才下载雷达图模块。
+  const { init } = await import('@/utils/charts/assessment')
+  if (requestId !== radarRenderRequest || stage.value !== 'result' || !radarRef.value) return
+  if (!radarChart) radarChart = init(radarRef.value)
   radarChart.setOption({
     tooltip: { trigger: 'item' },
     radar: {
@@ -469,6 +483,8 @@ const renderRadar = () => {
 }
 
 const disposeRadar = () => {
+  // 使仍在下载中的渲染请求失效，避免离开结果页后操作过期 DOM。
+  radarRenderRequest++
   if (radarChart) {
     radarChart.dispose()
     radarChart = null
@@ -646,32 +662,20 @@ onUnmounted(() => {
 
 <style scoped lang="scss">
 /* 配色与知识库、首页一致：蓝为主，绿橙点缀 */
-$brand: #409eff;
+$brand: #337ecc;
 $green: #67c23a;
 $orange: #e6a23c;
 $red: #f56c6c;
-$line: rgba(64, 158, 255, 0.15);
+$line: #dfe6ed;
 
 .assess-container {
   position: relative;
-  height: calc(100vh - 60px);
-  background: #fff;
+  height: calc(100dvh - 60px);
+  background: var(--surface-page);
   display: flex;
   flex-direction: column;
   overflow: hidden;
 
-  &::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background-image:
-      linear-gradient(rgba(64, 158, 255, 0.05) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(64, 158, 255, 0.05) 1px, transparent 1px);
-    background-size: 72px 72px;
-    mask-image: radial-gradient(ellipse 90% 80% at 50% 30%, #000 30%, transparent 80%);
-    pointer-events: none;
-    z-index: 0;
-  }
 }
 
 .page-head {
@@ -679,11 +683,11 @@ $line: rgba(64, 158, 255, 0.15);
   z-index: 2;
   flex-shrink: 0;
   border-bottom: 1px solid $line;
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(12px);
+  background: #fff;
 
   .head-inner {
-    padding: 16px 7vw;
+    max-width: var(--content-width); margin: 0 auto; box-sizing: border-box;
+    padding: 16px var(--page-gutter);
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -698,15 +702,15 @@ $line: rgba(64, 158, 255, 0.15);
 
     h1 {
       font-size: 22px;
-      font-weight: 800;
-      color: #333;
+      font-weight: 650;
+      color: var(--ink);
       margin: 0;
       white-space: nowrap;
     }
 
     .subtitle {
       font-size: 13px;
-      color: #999;
+      color: var(--ink-muted);
       white-space: nowrap;
     }
   }
@@ -754,7 +758,7 @@ $line: rgba(64, 158, 255, 0.15);
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 24px 7vw 48px;
+  padding: 24px var(--page-gutter) 40px;
 
   .inner {
     max-width: 720px;
@@ -763,17 +767,18 @@ $line: rgba(64, 158, 255, 0.15);
 }
 .primary-btn {
   border: none;
-  border-radius: 10px;
+  border-radius: 8px;
   padding: 12px 32px;
   font-size: 15px;
   font-weight: 600;
   color: #fff;
   cursor: pointer;
-  background: linear-gradient(135deg, $brand, #66b1ff);
-  box-shadow: 0 4px 16px rgba(64, 158, 255, 0.25);
+  background: $brand;
+  box-shadow: none;
   transition: all 0.3s cubic-bezier(0.22, 1, 0.36, 1);
 
-  &:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(64, 158, 255, 0.32); }
+  &:hover:not(:disabled) { background: #246bb2; }
+  &:focus-visible { outline: 2px solid #245f9e; outline-offset: 3px; }
   &:disabled { background: #dcdfe6; box-shadow: none; cursor: not-allowed; }
 
   &.small {
@@ -807,9 +812,9 @@ $line: rgba(64, 158, 255, 0.15);
 .progress-note { margin-top: 12px; }
 
 .intro-card {
-  background: linear-gradient(135deg, rgba(64, 158, 255, 0.06), rgba(103, 194, 58, 0.04));
+  background: #fff;
   border: 1px solid $line;
-  border-radius: 20px;
+  border-radius: 12px;
   padding: 40px 32px;
   text-align: center;
 
@@ -850,7 +855,7 @@ $line: rgba(64, 158, 255, 0.15);
     gap: 20px;
     margin-bottom: 26px;
     font-size: 13px;
-    color: #999;
+    color: var(--ink-muted);
 
     span { display: inline-flex; align-items: center; gap: 5px; }
   }
@@ -864,7 +869,7 @@ $line: rgba(64, 158, 255, 0.15);
 .intro-foot {
   margin: 10px 0 0;
   font-size: 12.5px;
-  color: #c0c4cc;
+  color: var(--ink-muted);
 }
 
 .disclosure {
@@ -976,6 +981,7 @@ $line: rgba(64, 158, 255, 0.15);
   color: $brand;
   background: rgba(64, 158, 255, 0.1);
 }
+.chart-summary { margin-top: 12px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--surface-muted); color: var(--ink-muted); font-size: 13px; line-height: 1.75; }
 .radar-wrap {
   display: flex;
   align-items: center;
@@ -1401,6 +1407,9 @@ $line: rgba(64, 158, 255, 0.15);
   }
 }
 .path-item {
+  width: 100%;
+  font: inherit;
+  text-align: left;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -1417,9 +1426,7 @@ $line: rgba(64, 158, 255, 0.15);
   &:hover {
     border-color: $brand;
     background: rgba(64, 158, 255, 0.05);
-    transform: translateX(3px);
-
-    .path-arrow { color: $brand; transform: translateX(2px); }
+    .path-arrow { color: $brand; }
   }
 
   .path-index {
@@ -1480,5 +1487,12 @@ $line: rgba(64, 158, 255, 0.15);
   .history-date { color: #999; }
   .history-level { flex: 1; font-weight: 600; color: #333; }
   .history-score { color: #666; }
+}
+@media (max-width: 820px) {
+  .page-head .head-inner { flex-wrap: wrap; gap: 12px; padding: 14px var(--page-gutter); }
+  .page-head .head-title { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .page-head .head-title .subtitle { white-space: normal; line-height: 1.7; overflow-wrap: anywhere; }
+  .intro-card { padding: 28px 20px; }
+  .intro-card .intro-meta { gap: 12px; }
 }
 </style>

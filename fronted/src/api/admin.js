@@ -2,6 +2,7 @@ import request from '@/utils/request'
 
 // 数据看板
 export const getDashboardStats = () => request.get('/admin/dashboard/stats')
+export const getModelStatus = () => request.get('/admin/model/status', { silentError: true, timeout: 10000 })
 
 // 用户管理
 export const getAdminUserList = (params) => request.get('/admin/user/list', { params })

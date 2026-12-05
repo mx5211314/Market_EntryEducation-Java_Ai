@@ -1,0 +1,83 @@
+# 可选的单机检索服务。与 compose.yml 合并运行，数据端口仅在容器网络内开放。
+services:
+  backend:
+    depends_on:
+      milvus:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.5
+    restart: unless-stopped
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: 'false'
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    volumes:
+      - search-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: [CMD-SHELL, 'curl -fsS "http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s" >/dev/null']
+      interval: 20s
+      timeout: 8s
+      retries: 20
+    mem_limit: 1536m
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.14
+    restart: unless-stopped
+    command: etcd -advertise-client-urls=http://127.0.0.1:2379 -listen-client-urls http://0.0.0.0:2379 --data-dir /etcd
+    environment:
+      ETCD_AUTO_COMPACTION_MODE: revision
+      ETCD_AUTO_COMPACTION_RETENTION: '1000'
+      ETCD_QUOTA_BACKEND_BYTES: '4294967296'
+      ETCD_SNAPSHOT_COUNT: '50000'
+    volumes:
+      - etcd-data:/etcd
+    healthcheck:
+      test: [CMD, etcdctl, endpoint, health]
+      interval: 20s
+      timeout: 8s
+      retries: 10
+  minio:
+    image: minio/minio:RELEASE.2023-03-20T20-16-18Z
+    restart: unless-stopped
+    command: minio server /minio_data
+    environment:
+      MINIO_ACCESS_KEY: ${MINIO_USER:?请设置 MINIO_USER}
+      MINIO_SECRET_KEY: ${MINIO_PASSWORD:?请设置 MINIO_PASSWORD}
+    volumes:
+      - object-data:/minio_data
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:9000/minio/health/live]
+      interval: 20s
+      timeout: 8s
+      retries: 10
+  milvus:
+    image: milvusdb/milvus:v2.4.14
+    restart: unless-stopped
+    command: [milvus, run, standalone]
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: minio:9000
+      MINIO_ACCESS_KEY_ID: ${MINIO_USER:?请设置 MINIO_USER}
+      MINIO_SECRET_ACCESS_KEY: ${MINIO_PASSWORD:?请设置 MINIO_PASSWORD}
+    volumes:
+      - vector-data:/var/lib/milvus
+    depends_on:
+      etcd:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:9091/healthz]
+      interval: 30s
+      start_period: 90s
+      timeout: 10s
+      retries: 10
+    mem_limit: 3g
+volumes:
+  search-data:
+  etcd-data:
+  object-data:
+  vector-data:

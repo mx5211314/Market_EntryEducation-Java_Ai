@@ -18,6 +18,7 @@
 | **人工内容审核** | 管理员可审核日记和问答，保留操作原因及历史快照；未接通自动审核 |
 | **聊天历史** | 支持游标分页，并限制发送到模型的历史上下文 |
 | **运行观测** | Prometheus 等功能须按实际部署配置启用 |
+| **模型状态与用量** | 聊天区显示真实模型或本地测试模式；后台分别记录聊天与向量调用、Token、耗时和安全错误说明，统计重启清零，账户余额尚未接入 |
 
 ---
 
@@ -92,6 +93,8 @@ java -jar target/smart-assistant-0.0.1-SNAPSHOT.jar
 
 ### 前端启动
 
+使用 Node.js 20.19.0 或更高版本；组件按需引入插件要求该版本。
+
 ```bash
 cd fronted
 npm install
@@ -123,6 +126,8 @@ export GITHUB_CLIENT_SECRET=xxx   # 可选，GitHub 登录
 |------|------|------|
 | `/api/chat` | POST | 同步问答（含会话持久化） |
 | `/api/chat/stream` | POST | SSE 流式问答 |
+| `/api/chat/status` | GET | 登录后读取回复模式；不返回密钥、调用统计或账户信息 |
+| `/api/admin/model/status` | GET | 仅管理员查看本次运行的模型状态和调用统计，读取不会触发模型调用 |
 | `/api/agent/guidance` | POST | 兼容旧返回格式，内部统一调用新版 Agent |
 | `/api/agent/graph` | POST | Agent 状态图；模拟组合功能不可用 |
 | `/api/session/{sessionId}/messages/page` | GET | 聊天历史游标分页，支持 `beforeId` 和 `pageSize` |
@@ -194,7 +199,7 @@ GitHub 和微信登录、BGE Reranker、Milvus 及 Elasticsearch 的实际接入
 | 场景 | 建议 |
 |------|------|
 | 开发/演示 | 在隔离环境配置并运行 MySQL、Milvus、Elasticsearch 与应用 |
-| 生产 | 先完成代码审查、数据库备份和实际外部服务验收，再制定部署方案 |
+| 生产 | 参考 [部署与恢复](deploy/README.md) 配置 Compose、HTTPS、持久化及备份；完成真实外部服务和恢复验收后发布 |
 
 ---
 

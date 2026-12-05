@@ -14,6 +14,9 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 
 import java.time.Duration;
+import com.investedu.smartassistant.monitoring.ModelUsageService;
+import com.investedu.smartassistant.monitoring.MonitoredChatModel;
+import com.investedu.smartassistant.monitoring.MonitoredEmbeddingModel;
 
 @Configuration
 public class AiConfig {
@@ -63,24 +66,33 @@ public class AiConfig {
     @Value("${langchain4j.dashscope.embedding-model.dimensions:1024}")
     private int embeddingDimension;
 
+    @Value("${app.ai.local-test-mode:false}")
+    private boolean localTestMode;
+
     @Bean
-    public ChatLanguageModel chatLanguageModel() {
-        return OpenAiChatModel.builder()
+    public ChatLanguageModel chatLanguageModel(ModelUsageService usage) {
+        requireLiveMode();
+        return new MonitoredChatModel(OpenAiChatModel.builder()
                 .baseUrl(baseUrl)
                 .apiKey(apiKey)
                 .modelName(modelName)
                 .timeout(timeout)
                 .maxTokens(maxTokens)
                 .temperature(temperature)
-                .build();
+                .build(), usage);
     }
 
     @Bean
-    public EmbeddingModel embeddingModel() {
-        return QwenEmbeddingModel.builder()
+    public EmbeddingModel embeddingModel(ModelUsageService usage) {
+        requireLiveMode();
+        return new MonitoredEmbeddingModel(QwenEmbeddingModel.builder()
                 .apiKey(dashscopeApiKey)
                 .modelName(embeddingModelName)
-                .build();
+                .build(), usage);
+    }
+
+    private void requireLiveMode() {
+        if (localTestMode) throw new IllegalStateException("本地测试模式仅允许使用独立验收入口，不能与真实模型同时启用");
     }
 
     @Bean

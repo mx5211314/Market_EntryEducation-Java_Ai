@@ -6,6 +6,7 @@ import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartFile;
 
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
@@ -37,6 +38,7 @@ public class FileUploadController {
         if (file == null || file.isEmpty()) {
             return fail("文件为空");
         }
+        if (file.getSize() > 5 * 1024 * 1024) return fail("图片超过 5MB，请压缩后再上传");
         String original = file.getOriginalFilename();
         String ext = "";
         if (original != null && original.contains(".")) {
@@ -50,40 +52,43 @@ public class FileUploadController {
             // transferTo 收到相对路径时会相对 Tomcat 的临时工作目录解析，必须先转绝对路径
             File dir = new File(uploadDir).getAbsoluteFile();
             if (!dir.exists() && !dir.mkdirs()) {
-                return fail("无法创建上传目录：" + dir.getPath());
+                return fail("暂时无法保存图片，请稍后重试");
             }
 
             String base = UUID.randomUUID().toString().replace("-", "");
-            String filename = normalize(file, dir, base, ext, cover);
+            String filename = normalize(file, dir, base, cover);
 
             Map<String, Object> data = new HashMap<>();
             data.put("url", "/uploads/" + filename);
             data.put("alt", "");
             data.put("href", "");
             return Map.of("errno", 0, "msg", "上传成功", "data", data);
+        } catch (IllegalArgumentException e) {
+            return fail(e.getMessage());
         } catch (Exception e) {
-            return fail("上传失败：" + e.getMessage());
+            return fail("图片处理失败，请检查格式后重试");
         }
     }
 
-    // ImageIO 不认 webp/部分 bmp，这时 read 返回 null，原样落盘不做处理
-    private String normalize(MultipartFile file, File dir, String base, String ext, boolean cover) throws Exception {
-        BufferedImage src = ImageIO.read(file.getInputStream());
-        if (src == null) {
-            String name = base + ext;
-            file.transferTo(new File(dir, name));
-            return name;
+    // 解码前读取尺寸，再重新编码，避免伪装图片和超大像素占满内存。
+    private String normalize(MultipartFile file, File dir, String base, boolean cover) throws Exception {
+        BufferedImage src;
+        try (var input = file.getInputStream(); var image = ImageIO.createImageInputStream(input)) {
+            var readers = ImageIO.getImageReaders(image);
+            if (!readers.hasNext()) throw new IllegalArgumentException("无法识别此图片，请使用 JPG、PNG 或 GIF");
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(image, true, true);
+                int width = reader.getWidth(0), height = reader.getHeight(0);
+                if (width < 1 || height < 1 || width > 10_000 || height > 10_000 || (long) width * height > 16_000_000)
+                    throw new IllegalArgumentException("图片像素过大，请缩小至 1600 万像素以内");
+                src = reader.read(0);
+            } finally { reader.dispose(); }
         }
-
         BufferedImage out = cover ? cropToCover(src) : shrinkIfWide(src);
-        if (out == src) {
-            String name = base + ext;
-            file.transferTo(new File(dir, name));
-            return name;
-        }
-
-        String name = base + ".jpg";
-        ImageIO.write(out, "jpg", new File(dir, name));
+        String format = out.getColorModel().hasAlpha() ? "png" : "jpg";
+        String name = base + "." + format;
+        if (!ImageIO.write(out, format, new File(dir, name))) throw new java.io.IOException("图片编码失败");
         return name;
     }
 
@@ -92,10 +97,10 @@ public class FileUploadController {
         int w = src.getWidth();
         int h = src.getHeight();
         int cropW = w;
-        int cropH = w * COVER_H / COVER_W;
+        int cropH = Math.max(1, w * COVER_H / COVER_W);
         if (cropH > h) {
             cropH = h;
-            cropW = h * COVER_W / COVER_H;
+            cropW = Math.max(1, h * COVER_W / COVER_H);
         }
         BufferedImage cropped = src.getSubimage((w - cropW) / 2, (h - cropH) / 2, cropW, cropH);
         return draw(cropped, COVER_W, COVER_H);
@@ -103,7 +108,7 @@ public class FileUploadController {
 
     private BufferedImage shrinkIfWide(BufferedImage src) {
         if (src.getWidth() <= INLINE_MAX_W) return src;
-        int h = src.getHeight() * INLINE_MAX_W / src.getWidth();
+        int h = Math.max(1, src.getHeight() * INLINE_MAX_W / src.getWidth());
         return draw(src, INLINE_MAX_W, h);
     }
 
